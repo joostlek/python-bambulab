@@ -19,11 +19,13 @@ from aiobambulab import (
     BambuLabConnectionError,
     BambuLabError,
     BambuLabSerialMismatchError,
+    ExtruderPosition,
     Fan,
     Filament,
     PrinterModel,
     PrintState,
     SpeedProfile,
+    TrayState,
 )
 
 from .conftest import (
@@ -843,13 +845,23 @@ async def test_update_of_a_tray(printer: FakePrinter, client: BambuLabClient) ->
         "tray_now": "0",
     }
     await client.connect()
-    pla = AmsTray(id=0, filament=Filament(type="PLA", remaining=80), active=True)
+    pla = AmsTray(
+        id=0,
+        filament=Filament(type="PLA", remaining=80),
+        active=True,
+        state=TrayState.LOADED,
+        extruder=ExtruderPosition.RIGHT,
+    )
     assert client.state.ams[0].trays == (
         pla,
-        AmsTray(id=1, filament=Filament(type="PETG", remaining=50)),
+        AmsTray(
+            id=1, filament=Filament(type="PETG", remaining=50), state=TrayState.READY
+        ),
     )
 
-    less_petg = AmsTray(id=1, filament=Filament(type="PETG", remaining=49))
+    less_petg = AmsTray(
+        id=1, filament=Filament(type="PETG", remaining=49), state=TrayState.READY
+    )
     printer.push(
         status(ams={"ams": [{"id": "0", "tray": [{"id": "1", "remain": 49}]}]})
     )

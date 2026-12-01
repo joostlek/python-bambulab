@@ -28,6 +28,7 @@ from aiobambulab import (
     RackSlot,
     RackSlotState,
     SpeedProfile,
+    TrayState,
 )
 
 from .conftest import SERIAL, load_fixture
@@ -450,6 +451,8 @@ AMS_REPORT: dict[str, Any] = {
                         "tray_sub_brands": "PLA Basic",
                         "tray_color": "f95959ff",
                         "tray_info_idx": "GFA00",
+                        "cols": ["f95959ff", "00FF0080"],
+                        "tray_weight": "1000",
                         "remain": 80,
                         "nozzle_temp_min": "190",
                         "nozzle_temp_max": "240",
@@ -460,6 +463,8 @@ AMS_REPORT: dict[str, Any] = {
                         "tray_sub_brands": "",
                         "tray_color": "not a color",
                         "tray_info_idx": "GFG99",
+                        "cols": ["not a color", 7],
+                        "tray_weight": "0",
                         "remain": -1,
                         "nozzle_temp_min": "0",
                         "nozzle_temp_max": "0",
@@ -501,15 +506,26 @@ def test_ams() -> None:
                     filament=Filament(
                         type="PLA",
                         name="PLA Basic",
+                        preset_id="GFA00",
                         color="F95959FF",
+                        colors=("F95959FF", "00FF0080"),
+                        weight=1000,
                         remaining=80,
                         nozzle_temperature_min=190,
                         nozzle_temperature_max=240,
                     ),
                     active=True,
+                    state=TrayState.LOADED,
+                    extruder=ExtruderPosition.RIGHT,
                 ),
-                AmsTray(id=2, filament=Filament(type="PETG")),
-                AmsTray(id=3, filament=Filament()),
+                AmsTray(
+                    id=2,
+                    filament=Filament(type="PETG", preset_id="GFG99"),
+                    state=TrayState.READY,
+                ),
+                AmsTray(
+                    id=3, filament=Filament(preset_id="GFL99"), state=TrayState.READY
+                ),
             ),
         ),
         Ams(id=1),
@@ -518,7 +534,8 @@ def test_ams() -> None:
         ExternalSpool(
             extruder=ExtruderPosition.RIGHT,
             # Nothing tells what remains of a spool without a tag.
-            filament=Filament(type="TPU", color="00112233"),
+            filament=Filament(type="TPU", color="00112233", colors=("00112233",)),
+            state=TrayState.READY,
         ),
     )
 
@@ -642,7 +659,9 @@ def test_filament_color(color: Any, expected: str | None) -> None:
         {"vt_tray": {"tray_type": "PLA", "tray_color": color}}
     )
 
-    assert state.external_spools[0].filament == Filament(type="PLA", color=expected)
+    assert state.external_spools[0].filament == Filament(
+        type="PLA", color=expected, colors=(expected,) if expected else ()
+    )
 
 
 H2C_NOZZLE = Nozzle(
@@ -707,9 +726,12 @@ def test_extruders_of_a_printer_with_a_nozzle_rack() -> None:
 def test_extruder_of_a_printer_without_a_nozzle_rack() -> None:
     """A P2S reports its one extruder the way a printer with two does."""
     state = PrinterState.from_report(_report("p2s_status.json"), PrinterModel.P2S)
+    # The preset of a spool without a tag is picked by hand.
     filament = Filament(
         type="PLA",
+        preset_id="GFA00",
         color="FFFFFFFF",
+        colors=("FFFFFFFF",),
         nozzle_temperature_min=190,
         nozzle_temperature_max=240,
     )
@@ -725,7 +747,9 @@ def test_extruder_of_a_printer_without_a_nozzle_rack() -> None:
     )
     assert state.nozzle_rack == ()  # pylint: disable=use-implicit-booleaness-not-comparison
     assert state.external_spools == (
-        ExternalSpool(extruder=ExtruderPosition.RIGHT, filament=filament),
+        ExternalSpool(
+            extruder=ExtruderPosition.RIGHT, filament=filament, state=TrayState.READY
+        ),
     )
     assert [(unit.model, unit.extruder) for unit in state.ams] == [
         (AmsModel.AMS_2_PRO, ExtruderPosition.RIGHT)
@@ -935,9 +959,16 @@ def test_active_external_spool() -> None:
     )
 
     assert state.external_spools == (
-        ExternalSpool(extruder=ExtruderPosition.RIGHT, filament=Filament(type="PLA")),
         ExternalSpool(
-            extruder=ExtruderPosition.LEFT, filament=Filament(type="PETG"), active=True
+            extruder=ExtruderPosition.RIGHT,
+            filament=Filament(type="PLA"),
+            state=TrayState.READY,
+        ),
+        ExternalSpool(
+            extruder=ExtruderPosition.LEFT,
+            filament=Filament(type="PETG"),
+            active=True,
+            state=TrayState.LOADED,
         ),
     )
 
@@ -1145,7 +1176,9 @@ def test_remaining_of_an_external_spool(
             {"vir_slot": [], "vt_tray": {"id": "254", "tray_type": "PLA"}},
             (
                 ExternalSpool(
-                    extruder=ExtruderPosition.RIGHT, filament=Filament(type="PLA")
+                    extruder=ExtruderPosition.RIGHT,
+                    filament=Filament(type="PLA"),
+                    state=TrayState.READY,
                 ),
             ),
         ),
@@ -1156,7 +1189,9 @@ def test_remaining_of_an_external_spool(
             },
             (
                 ExternalSpool(
-                    extruder=ExtruderPosition.RIGHT, filament=Filament(type="PETG")
+                    extruder=ExtruderPosition.RIGHT,
+                    filament=Filament(type="PETG"),
+                    state=TrayState.READY,
                 ),
             ),
         ),
@@ -1172,6 +1207,7 @@ def test_remaining_of_an_external_spool(
                     extruder=ExtruderPosition.RIGHT,
                     filament=Filament(type="PLA"),
                     active=True,
+                    state=TrayState.LOADED,
                 ),
             ),
         ),
@@ -1182,7 +1218,9 @@ def test_remaining_of_an_external_spool(
             },
             (
                 ExternalSpool(
-                    extruder=ExtruderPosition.LEFT, filament=Filament(type="PLA")
+                    extruder=ExtruderPosition.LEFT,
+                    filament=Filament(type="PLA"),
+                    state=TrayState.READY,
                 ),
             ),
         ),
@@ -1193,3 +1231,68 @@ def test_external_spools(
 ) -> None:
     """A printer reports its external spools in one of two ways."""
     assert PrinterState.from_report(report).external_spools == spools
+
+
+def test_trays_loaded_in_two_extruders() -> None:
+    """Each extruder of a printer with two has the tray its filament comes from."""
+    state = PrinterState.from_report(
+        {
+            "device": {
+                "extruder": {
+                    # Two extruders, the left one prints.
+                    "state": 0x12,
+                    "info": [
+                        {"id": 0, "snow": 0x0001},
+                        {"id": 1, "snow": 0x8000},
+                    ],
+                }
+            },
+            "ams": {
+                "ams": [
+                    {
+                        "id": "0",
+                        "tray": [
+                            {"id": "0", "tray_type": "PLA"},
+                            {"id": "1", "tray_type": "PLA"},
+                            {"id": "2"},
+                        ],
+                    },
+                    {"id": "128", "tray": [{"id": "0", "tray_type": "ASA"}]},
+                ]
+            },
+        }
+    )
+
+    assert [
+        (unit.id, tray.id, tray.state, tray.extruder, tray.active)
+        for unit in state.ams
+        for tray in unit.trays
+    ] == [
+        (0, 0, TrayState.READY, None, False),
+        (0, 1, TrayState.LOADED, ExtruderPosition.RIGHT, False),
+        (0, 2, TrayState.EMPTY, None, False),
+        (128, 0, TrayState.LOADED, ExtruderPosition.LEFT, True),
+    ]
+
+
+def test_ams_of_printers_with_a_tool_changer() -> None:
+    """The AMS built into an H3C or a P3C is an AMS 3H or an AMS 3P."""
+    state = PrinterState.from_report(
+        {
+            "ams": {
+                "ams": [
+                    {"id": "32", "info": "240002006"},
+                    {"id": "36", "info": "240002007"},
+                ]
+            }
+        }
+    )
+    info = PrinterInfo.from_modules(
+        SERIAL, [{"name": "n10a/32", "sn": "10A0000000001"}, {"name": "n11a/36"}]
+    )
+
+    assert [unit.model for unit in state.ams] == [AmsModel.AMS_3H, AmsModel.AMS_3P]
+    assert [(unit.id, unit.model) for unit in info.ams] == [
+        (32, AmsModel.AMS_3H),
+        (36, AmsModel.AMS_3P),
+    ]
