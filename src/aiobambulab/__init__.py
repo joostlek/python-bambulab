@@ -30,6 +30,7 @@ from .models import (
     RackSlot,
     RackSlotState,
     SpeedProfile,
+    TrayState,
 )
 from .stages import PrintStage
 from .tls import create_ssl_context
@@ -63,6 +64,7 @@ __all__ = [
     "RackSlot",
     "RackSlotState",
     "SpeedProfile",
+    "TrayState",
     "create_ssl_context",
     "discover",
 ]

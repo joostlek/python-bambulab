@@ -76,6 +76,8 @@ class AmsModel(StrEnum):
     AMS_LITE = "AMS Lite"
     AMS_2_PRO = "AMS 2 Pro"
     AMS_HT = "AMS HT"
+    AMS_3H = "AMS 3H"
+    AMS_3P = "AMS 3P"
 
 
 class ExtruderPosition(StrEnum):
@@ -86,6 +88,17 @@ class ExtruderPosition(StrEnum):
 
     RIGHT = "right"
     LEFT = "left"
+
+
+class TrayState(StrEnum):
+    """What a tray of an AMS holds.
+
+    The filament of a tray that is loaded is in an extruder.
+    """
+
+    EMPTY = "empty"
+    READY = "ready"
+    LOADED = "loaded"
 
 
 class RackSlotState(StrEnum):
@@ -188,6 +201,8 @@ _AMS_MODELS: Final = {
     2: AmsModel.AMS_LITE,
     3: AmsModel.AMS_2_PRO,
     4: AmsModel.AMS_HT,
+    6: AmsModel.AMS_3H,
+    7: AmsModel.AMS_3P,
 }
 
 # The kind of an AMS, as the start of the name of its module.
@@ -196,6 +211,8 @@ _AMS_MODULES: Final = {
     "ams_f1": AmsModel.AMS_LITE,
     "n3f": AmsModel.AMS_2_PRO,
     "n3s": AmsModel.AMS_HT,
+    "n10a": AmsModel.AMS_3H,
+    "n11a": AmsModel.AMS_3P,
 }
 
 # How a printer tells that it only accepts commands that are signed.
@@ -354,13 +371,19 @@ class PrinterError:
 class Filament:
     """The filament on a spool.
 
-    The color is `RRGGBBAA`. What remains is a percentage, and only known for
-    a spool with a tag of Bambu Lab.
+    The preset is the filament profile set for the spool, like `GFA01`: from
+    the tag of a spool of Bambu Lab, or picked by hand for any other. The
+    colors are `RRGGBBAA`, more than one for a spool of several colors. The
+    weight is that of a full spool, in grams. The weight and what remains, as
+    a percentage, are only known for a spool with a tag of Bambu Lab.
     """
 
     type: str | None = None
     name: str | None = None
+    preset_id: str | None = None
     color: str | None = None
+    colors: tuple[str, ...] = ()
+    weight: int | None = None
     remaining: int | None = None
     nozzle_temperature_min: int | None = None
     nozzle_temperature_max: int | None = None
@@ -371,11 +394,14 @@ class AmsTray:
     """A tray of an AMS. The filament is None when the tray is empty.
 
     The tray is active when the extruder that prints takes its filament from it.
+    The extruder is the one the filament of the tray is loaded in, if any.
     """
 
     id: int
     filament: Filament | None = None
     active: bool = False
+    state: TrayState = TrayState.EMPTY
+    extruder: ExtruderPosition | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -406,12 +432,14 @@ class ExternalSpool:
 
     The filament is None when the printer does not know of a spool. What
     remains of it is only known for a spool with a tag that the printer read.
-    The spool is active when its extruder prints from it.
+    The spool is active when its extruder prints from it, and loaded when its
+    filament is in its extruder.
     """
 
     extruder: ExtruderPosition
     filament: Filament | None = None
     active: bool = False
+    state: TrayState = TrayState.EMPTY
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -527,6 +555,13 @@ def _color(value: Any) -> str | None:
     return color.upper()
 
 
+def _colors(value: Any) -> tuple[str, ...]:
+    """Return the colors of a list as `RRGGBBAA`, without what is not one."""
+    if not isinstance(value, list):
+        return ()
+    return tuple(color for item in value if (color := _color(item)) is not None)
+
+
 def _filament(tray: dict[str, Any]) -> Filament | None:
     """Return the filament of a tray, or None if the tray is empty."""
     kind = _as_text(tray.get("tray_type"))
@@ -534,10 +569,14 @@ def _filament(tray: dict[str, Any]) -> Filament | None:
         # An empty tray only has an id.
         return None
     remaining = _as_int(tray.get("remain"))
+    color = _color(tray.get("tray_color"))
     return Filament(
         type=kind,
         name=_as_text(tray.get("tray_sub_brands")),
-        color=_color(tray.get("tray_color")),
+        preset_id=_as_text(tray.get("tray_info_idx")),
+        color=color,
+        colors=_colors(tray.get("cols")) or ((color,) if color else ()),
+        weight=_as_int(tray.get("tray_weight")) or None,
         remaining=(
             remaining if remaining is not None and 0 <= remaining <= 100 else None
         ),
@@ -747,7 +786,38 @@ def _ams_flags(unit: dict[str, Any]) -> int | None:
         return None
 
 
-def _ams(report: dict[str, Any], active: FilamentSource | None) -> tuple[Ams, ...]:
+def _ams_tray(
+    ams_id: int,
+    tray_id: int,
+    tray: dict[str, Any],
+    active: FilamentSource | None,
+    loaded: dict[FilamentSource, ExtruderPosition],
+) -> AmsTray:
+    """Return a tray of an AMS."""
+    source = FilamentSource(ams_id=ams_id, tray_id=tray_id)
+    filament = _filament(tray)
+    extruder = loaded.get(source)
+    return AmsTray(
+        id=tray_id,
+        filament=filament,
+        active=active == source,
+        state=_holder_state(filament, loaded=extruder is not None),
+        extruder=extruder,
+    )
+
+
+def _holder_state(filament: Filament | None, *, loaded: bool) -> TrayState:
+    """Return whether a tray or a spool holds filament, and whether it is loaded."""
+    if loaded:
+        return TrayState.LOADED
+    return TrayState.EMPTY if filament is None else TrayState.READY
+
+
+def _ams(
+    report: dict[str, Any],
+    active: FilamentSource | None,
+    loaded: dict[FilamentSource, ExtruderPosition],
+) -> tuple[Ams, ...]:
     """Return the AMS units of the printer."""
     ams = report.get("ams")
     result = []
@@ -772,11 +842,7 @@ def _ams(report: dict[str, Any], active: FilamentSource | None) -> tuple[Ams, ..
                     drying if drying is not None and drying >= 0 else None
                 ),
                 trays=tuple(
-                    AmsTray(
-                        id=tray_id,
-                        filament=_filament(tray),
-                        active=active == FilamentSource(ams_id=ams_id, tray_id=tray_id),
-                    )
+                    _ams_tray(ams_id, tray_id, tray, active, loaded)
                     for tray in _entries(unit.get("tray"))
                     if (tray_id := _as_int(tray.get("id"))) is not None
                 ),
@@ -796,7 +862,10 @@ def _external_filament(tray: dict[str, Any]) -> Filament | None:
 
 
 def _external_spools(
-    report: dict[str, Any], active: FilamentSource | None, extruders: int
+    report: dict[str, Any],
+    active: FilamentSource | None,
+    loaded: dict[FilamentSource, ExtruderPosition],
+    extruders: int,
 ) -> tuple[ExternalSpool, ...]:
     """Return the external spools of the printer, the right one first."""
     filaments = {
@@ -815,6 +884,10 @@ def _external_spools(
             extruder=position,
             filament=filaments[position],
             active=active == FilamentSource(external_spool=position),
+            state=_holder_state(
+                filaments[position],
+                loaded=FilamentSource(external_spool=position) in loaded,
+            ),
         )
         for position in ExtruderPosition
         if position in filaments
@@ -991,6 +1064,14 @@ class PrinterState:
             (extruder.filament_source for extruder in extruders if extruder.active),
             _legacy_filament_source(report) if not extruders else None,
         )
+        loaded = {
+            extruder.filament_source: extruder.position
+            for extruder in extruders
+            if extruder.filament_source is not None
+        }
+        if not extruders and active_source is not None:
+            # A printer that only reports about its nozzle has one extruder.
+            loaded[active_source] = ExtruderPosition.RIGHT
         return cls(
             print_state=print_state,
             job_name=_as_text(report.get("subtask_name")),
@@ -1018,8 +1099,10 @@ class PrinterState:
             errors=_errors(report),
             extruders=extruders,
             nozzle_rack=_nozzle_rack(report, nozzles),
-            ams=_ams(report, active_source),
-            external_spools=_external_spools(report, active_source, len(extruders)),
+            ams=_ams(report, active_source, loaded),
+            external_spools=_external_spools(
+                report, active_source, loaded, len(extruders)
+            ),
             sd_card_present=sd_card if isinstance(sd_card, bool) else None,
             timelapse_enabled=_camera_setting(report, "timelapse"),
             recording_enabled=_camera_setting(report, "ipcam_record"),
