@@ -1071,9 +1071,13 @@ async def test_calibrate_nothing(printer: FakePrinter, client: BambuLabClient) -
 
 async def test_features(printer: FakePrinter, client: BambuLabClient) -> None:
     """The features of the printer and its AMS units are known once connected."""
-    printer.version["info"]["module"][0]["product_name"] = "Bambu Lab P1P"
-    printer.status["print"]["home_flag"] = 0x04000000
-    printer.status["print"]["ams"] = {"ams": [{"id": "0", "info": "1001"}]}
+    version = load_fixture("p1s_version.json")
+    version["info"]["module"][0]["product_name"] = "Bambu Lab P1P"
+    status = load_fixture("p1s_status.json")
+    status["print"]["home_flag"] = 0x04000000
+    status["print"]["ams"] = {"ams": [{"id": "0", "info": "1001"}]}
+    printer.version = version
+    printer.status = status
     assert client.features == PrinterFeature(0)
     assert client.ams_features(0) == AmsFeature(0)
 
