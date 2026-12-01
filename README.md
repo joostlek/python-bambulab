@@ -110,7 +110,16 @@ asyncio.run(main())
 
 The texts that go with the codes of errors are not part of this library. Bambu Lab publishes them.
 
-`client.info.ams` has what each AMS is: its kind, its serial number, and its versions.
+`client.info.ams` has what each AMS is: its kind, its serial number, and its versions. Its `features`, also on each `Ams` of the state, tell whether the unit measures its humidity and its temperature, and whether it dries its filament. What a unit of a known kind does not measure is None in the state, even when the printer reports a value for it.
+
+`client.info.features` tells what the printer has, from its model: its auxiliary fan, its chamber fan, a sensor for the temperature of its chamber, and the kind of access to its camera. A printer that has a part can be read and controlled through it, when it accepts commands (see `client.state.accepts_commands`). It is empty while the model is not known.
+
+```python
+from aiobambulab import PrinterFeature
+
+if PrinterFeature.CHAMBER_FAN in client.info.features and client.state.accepts_commands:
+    await client.set_fan_speed(Fan.CHAMBER, 50)
+```
 
 ### Commands
 
@@ -147,7 +156,7 @@ Printers have one of two kinds of camera access, depending on the model.
 The A1 and P1 series, and the A2L, send images:
 
 ```python
-if client.supports_camera_images:
+if PrinterFeature.CAMERA_IMAGES in client.info.features:
     image = await client.camera_image()  # A JPEG image
 ```
 

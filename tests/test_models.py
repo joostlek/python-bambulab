@@ -9,6 +9,7 @@ import pytest
 
 from aiobambulab import (
     Ams,
+    AmsFeature,
     AmsInfo,
     AmsModel,
     AmsTray,
@@ -20,6 +21,7 @@ from aiobambulab import (
     FilamentSource,
     Nozzle,
     PrinterError,
+    PrinterFeature,
     PrinterInfo,
     PrinterModel,
     PrinterState,
@@ -265,6 +267,7 @@ def test_info_tells_the_model_from_the_hardware(
     [
         ("Bambu Lab A1 mini", PrinterModel.A1_MINI, "A1 mini"),
         ("Bambu Lab H2D Pro", PrinterModel.H2D_PRO, "H2D Pro"),
+        ("Bambu Lab P3C", PrinterModel.P3C, "P3C"),
         ("Bambu Lab X1-Carbon", PrinterModel.X1C, "X1 Carbon"),
         ("Bambu Lab Z9", None, "Z9"),
         ("Something else", None, "Something else"),
@@ -1296,3 +1299,89 @@ def test_ams_of_printers_with_a_tool_changer() -> None:
         (32, AmsModel.AMS_3H),
         (36, AmsModel.AMS_3P),
     ]
+
+
+def test_features_of_every_model() -> None:
+    """Each model tells what it has, and has one kind of access to its camera."""
+    for model in PrinterModel:
+        features = PrinterInfo(serial=SERIAL, model=model).features
+        assert (PrinterFeature.CAMERA_IMAGES in features) != (
+            PrinterFeature.CAMERA_STREAM in features
+        )
+
+
+@pytest.mark.parametrize(
+    ("model", "features"),
+    [
+        (PrinterModel.A1, PrinterFeature.CAMERA_IMAGES),
+        (
+            PrinterModel.P1S,
+            PrinterFeature.AUXILIARY_FAN
+            | PrinterFeature.CHAMBER_FAN
+            | PrinterFeature.CAMERA_IMAGES,
+        ),
+        (
+            PrinterModel.H2D,
+            PrinterFeature.AUXILIARY_FAN
+            | PrinterFeature.CHAMBER_FAN
+            | PrinterFeature.CHAMBER_TEMPERATURE
+            | PrinterFeature.CAMERA_STREAM,
+        ),
+        (None, PrinterFeature(0)),
+    ],
+)
+def test_features(model: PrinterModel | None, features: PrinterFeature) -> None:
+    """What a printer has comes from its model, and is nothing without one."""
+    assert PrinterInfo(serial=SERIAL, model=model).features == features
+
+
+def test_values_an_ams_does_not_measure() -> None:
+    """An AMS Lite reports a humidity and a temperature it does not measure."""
+    unit = {"humidity": "5", "humidity_raw": "0", "temp": "0.0", "dry_time": 0}
+    state = PrinterState.from_report(
+        {
+            "ams": {
+                "ams": [
+                    {"id": "0", "info": "1002", **unit},
+                    {"id": "1", "info": "1003", **unit},
+                ]
+            }
+        }
+    )
+
+    assert state.ams == (
+        Ams(id=0, model=AmsModel.AMS_LITE, extruder=ExtruderPosition.RIGHT),
+        Ams(
+            id=1,
+            model=AmsModel.AMS_2_PRO,
+            extruder=ExtruderPosition.RIGHT,
+            humidity_index=5,
+            humidity=0,
+            temperature=0.0,
+            drying_remaining_minutes=0,
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "features"),
+    [
+        (AmsModel.AMS, AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE),
+        (AmsModel.AMS_LITE, AmsFeature(0)),
+        (
+            AmsModel.AMS_2_PRO,
+            AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE | AmsFeature.DRYING,
+        ),
+        (
+            AmsModel.AMS_HT,
+            AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE | AmsFeature.DRYING,
+        ),
+        (AmsModel.AMS_3H, AmsFeature.DRYING),
+        (AmsModel.AMS_3P, AmsFeature(0)),
+        (None, AmsFeature(0)),
+    ],
+)
+def test_ams_features(model: AmsModel | None, features: AmsFeature) -> None:
+    """What an AMS has comes from its kind, and is nothing without one."""
+    assert AmsInfo(id=0, model=model).features == features
+    assert Ams(id=0, model=model).features == features

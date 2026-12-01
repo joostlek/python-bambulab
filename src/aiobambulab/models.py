@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from enum import StrEnum
+from enum import IntFlag, StrEnum, auto
 import math
 from typing import Any, Final, Self
 
@@ -25,9 +25,23 @@ class PrinterModel(StrEnum):
     P1P = "P1P"
     P1S = "P1S"
     P2S = "P2S"
+    P3C = "P3C"
     X1C = "X1 Carbon"
     X1E = "X1E"
     X2D = "X2D"
+
+
+class PrinterFeature(IntFlag):
+    """What a printer has that only its model tells.
+
+    A printer with a part can be read and controlled through it.
+    """
+
+    AUXILIARY_FAN = auto()
+    CHAMBER_FAN = auto()
+    CHAMBER_TEMPERATURE = auto()
+    CAMERA_IMAGES = auto()
+    CAMERA_STREAM = auto()
 
 
 class PrintState(StrEnum):
@@ -80,6 +94,14 @@ class AmsModel(StrEnum):
     AMS_3P = "AMS 3P"
 
 
+class AmsFeature(IntFlag):
+    """What an AMS measures or does that only its kind tells."""
+
+    HUMIDITY = auto()
+    TEMPERATURE = auto()
+    DRYING = auto()
+
+
 class ExtruderPosition(StrEnum):
     """Where an extruder is on the toolhead.
 
@@ -117,27 +139,40 @@ _PRODUCT_NAME_PREFIX: Final = "Bambu Lab "
 # Product names that differ from the name of the model.
 _MODEL_ALIASES: Final = {"X1-Carbon": PrinterModel.X1C}
 
-# These models have no video stream: they send images of their camera.
-MODELS_WITH_CAMERA_IMAGES: Final = frozenset(
-    {
-        PrinterModel.A1,
-        PrinterModel.A1_MINI,
-        PrinterModel.A2L,
-        PrinterModel.P1P,
-        PrinterModel.P1S,
-    }
-)
+_FANS: Final = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
+_CHAMBER: Final = _FANS | PrinterFeature.CHAMBER_TEMPERATURE
 
-# These models report a chamber temperature, but have no sensor to measure it.
-_MODELS_WITHOUT_CHAMBER_SENSOR: Final = frozenset(
-    {
-        PrinterModel.A1,
-        PrinterModel.A1_MINI,
-        PrinterModel.A2L,
-        PrinterModel.P1P,
-        PrinterModel.P1S,
-    }
-)
+_FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
+    PrinterModel.A1: PrinterFeature.CAMERA_IMAGES,
+    PrinterModel.A1_MINI: PrinterFeature.CAMERA_IMAGES,
+    PrinterModel.A2L: PrinterFeature.CAMERA_IMAGES,
+    PrinterModel.H2C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.H2D: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.H2D_PRO: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.H2S: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.H3C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.P1P: _FANS | PrinterFeature.CAMERA_IMAGES,
+    PrinterModel.P1S: _FANS | PrinterFeature.CAMERA_IMAGES,
+    PrinterModel.P2S: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.P3C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.X1C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.X1E: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.X2D: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+}
+
+_AMS_SENSORS: Final = AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
+
+# The AMS 3H and the AMS 3P measure each of their zones apart, which this
+# library does not read yet.
+_AMS_FEATURES: Final[dict[AmsModel, AmsFeature]] = {
+    AmsModel.AMS: _AMS_SENSORS,
+    AmsModel.AMS_LITE: AmsFeature(0),
+    AmsModel.AMS_2_PRO: _AMS_SENSORS | AmsFeature.DRYING,
+    AmsModel.AMS_HT: _AMS_SENSORS | AmsFeature.DRYING,
+    AmsModel.AMS_3H: AmsFeature.DRYING,
+    AmsModel.AMS_3P: AmsFeature(0),
+}
+
 
 # The states of a print job, as a printer reports them.
 _PRINT_STATES: Final = {
@@ -283,6 +318,11 @@ class AmsInfo:
     firmware_version: str | None = None
     hardware_version: str | None = None
 
+    @property
+    def features(self) -> AmsFeature:
+        """Return what the unit has, which is nothing while its kind is unknown."""
+        return AmsFeature(0) if self.model is None else _AMS_FEATURES[self.model]
+
 
 def _ams_info(modules: list[dict[str, Any]]) -> tuple[AmsInfo, ...]:
     """Return the AMS units among the modules a printer reports."""
@@ -313,6 +353,11 @@ class PrinterInfo:
     firmware_version: str | None = None
     hardware_version: str | None = None
     ams: tuple[AmsInfo, ...] = ()
+
+    @property
+    def features(self) -> PrinterFeature:
+        """Return what the printer has, which is nothing while its model is unknown."""
+        return PrinterFeature(0) if self.model is None else _FEATURES[self.model]
 
     @classmethod
     def from_modules(cls, serial: str, modules: Any) -> Self:
@@ -411,6 +456,7 @@ class Ams:
     The humidity index is the level from 1 to 5 that the printer shows. Newer
     units also report the humidity as a percentage. A unit that dries its
     filament reports the minutes that takes from now, and 0 when it does not.
+    What a unit of a known kind does not measure is None.
 
     The extruder is the one that the unit feeds. It is None when the printer
     does not tell, or when the unit can feed both.
@@ -424,6 +470,11 @@ class Ams:
     temperature: float | None = None
     drying_remaining_minutes: int | None = None
     trays: tuple[AmsTray, ...] = ()
+
+    @property
+    def features(self) -> AmsFeature:
+        """Return what the unit has, which is nothing while its kind is unknown."""
+        return AmsFeature(0) if self.model is None else _AMS_FEATURES[self.model]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -828,18 +879,37 @@ def _ams(
         # The last digit holds the kind of the unit, the third to last holds
         # the extruder that it feeds.
         info = _ams_flags(unit)
+        model = None if info is None else _AMS_MODELS.get(info & 0xF)
+        # A unit reports values it does not measure, like 0 for its humidity.
+        # Those of a unit of an unknown kind are kept.
+        features = ~AmsFeature(0) if model is None else _AMS_FEATURES[model]
+        humidity = AmsFeature.HUMIDITY in features
         result.append(
             Ams(
                 id=ams_id,
-                model=None if info is None else _AMS_MODELS.get(info & 0xF),
+                model=model,
                 extruder=(
                     None if info is None else _EXTRUDER_POSITIONS.get(info >> 8 & 0xF)
                 ),
-                humidity_index=_in_range(_as_int(unit.get("humidity")), 1, 5),
-                humidity=_in_range(_as_int(unit.get("humidity_raw")), 0, 100),
-                temperature=_as_float(unit.get("temp")),
+                humidity_index=(
+                    _in_range(_as_int(unit.get("humidity")), 1, 5) if humidity else None
+                ),
+                humidity=(
+                    _in_range(_as_int(unit.get("humidity_raw")), 0, 100)
+                    if humidity
+                    else None
+                ),
+                temperature=(
+                    _as_float(unit.get("temp"))
+                    if AmsFeature.TEMPERATURE in features
+                    else None
+                ),
                 drying_remaining_minutes=(
-                    drying if drying is not None and drying >= 0 else None
+                    drying
+                    if AmsFeature.DRYING in features
+                    and drying is not None
+                    and drying >= 0
+                    else None
                 ),
                 trays=tuple(
                     _ams_tray(ams_id, tray_id, tray, active, loaded)
@@ -936,7 +1006,8 @@ def _chamber_temperature(
     report: dict[str, Any], model: PrinterModel | None
 ) -> int | None:
     """Return the temperature of the chamber, if the printer measures it."""
-    if model in _MODELS_WITHOUT_CHAMBER_SENSOR:
+    if model is not None and PrinterFeature.CHAMBER_TEMPERATURE not in _FEATURES[model]:
+        # The printer reports a temperature, but has no sensor to measure it.
         return None
     if (temperature := _as_degrees(report.get("chamber_temper"))) is not None:
         return temperature
