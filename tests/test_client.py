@@ -12,6 +12,7 @@ import aiomqtt
 import pytest
 
 from aiobambulab import (
+    AmsFeature,
     AmsTray,
     BambuLabAuthenticationError,
     BambuLabCertificateError,
@@ -22,6 +23,7 @@ from aiobambulab import (
     ExtruderPosition,
     Fan,
     Filament,
+    PrinterFeature,
     PrinterModel,
     PrintState,
     SpeedProfile,
@@ -1065,3 +1067,22 @@ async def test_calibrate_nothing(printer: FakePrinter, client: BambuLabClient) -
         await client.calibrate()
 
     assert len(printer.requests) == 2
+
+
+async def test_features(printer: FakePrinter, client: BambuLabClient) -> None:
+    """The features of the printer and its AMS units are known once connected."""
+    printer.version["info"]["module"][0]["product_name"] = "Bambu Lab P1P"
+    printer.status["print"]["home_flag"] = 0x04000000
+    printer.status["print"]["ams"] = {"ams": [{"id": "0", "info": "1001"}]}
+    assert client.features == PrinterFeature(0)
+    assert client.ams_features(0) == AmsFeature(0)
+
+    await client.connect()
+
+    assert client.features == (
+        PrinterFeature.AUXILIARY_FAN
+        | PrinterFeature.CHAMBER_FAN
+        | PrinterFeature.CAMERA_IMAGES
+    )
+    assert client.ams_features(0) == AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
+    assert client.ams_features(1) == AmsFeature(0)

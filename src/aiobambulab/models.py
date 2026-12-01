@@ -151,7 +151,7 @@ _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
     PrinterModel.H2D_PRO: _CHAMBER | PrinterFeature.CAMERA_STREAM,
     PrinterModel.H2S: _CHAMBER | PrinterFeature.CAMERA_STREAM,
     PrinterModel.H3C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.P1P: _FANS | PrinterFeature.CAMERA_IMAGES,
+    PrinterModel.P1P: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P1S: _FANS | PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P2S: _CHAMBER | PrinterFeature.CAMERA_STREAM,
     PrinterModel.P3C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
@@ -161,17 +161,34 @@ _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
 }
 
 _AMS_SENSORS: Final = AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
+_AMS_ALL: Final = _AMS_SENSORS | AmsFeature.DRYING
 
 # The AMS 3H and the AMS 3P measure each of their zones apart, which this
 # library does not read yet.
 _AMS_FEATURES: Final[dict[AmsModel, AmsFeature]] = {
     AmsModel.AMS: _AMS_SENSORS,
     AmsModel.AMS_LITE: AmsFeature(0),
-    AmsModel.AMS_2_PRO: _AMS_SENSORS | AmsFeature.DRYING,
-    AmsModel.AMS_HT: _AMS_SENSORS | AmsFeature.DRYING,
+    AmsModel.AMS_2_PRO: _AMS_ALL,
+    AmsModel.AMS_HT: _AMS_ALL,
     AmsModel.AMS_3H: AmsFeature.DRYING,
     AmsModel.AMS_3P: AmsFeature(0),
 }
+
+# The first firmware of a printer that reports these for its AMS units. None
+# when no version is known to.
+_AMS_FIRMWARE: Final[dict[PrinterModel, tuple[str | None, AmsFeature]]] = {
+    PrinterModel.A1: ("01.06.10.33", _AMS_ALL),
+    PrinterModel.A1_MINI: ("01.06.10.33", _AMS_ALL),
+    PrinterModel.P1P: ("01.07.50.18", _AMS_ALL),
+    PrinterModel.P1S: ("01.07.50.18", _AMS_ALL),
+    PrinterModel.X1C: ("01.08.50.18", AmsFeature.HUMIDITY | AmsFeature.DRYING),
+    PrinterModel.X1E: (None, AmsFeature.HUMIDITY | AmsFeature.DRYING),
+}
+
+# X1Plus, a firmware for the X1 that is not from Bambu Lab, numbers its
+# versions from 99. It has what the version it is built on has.
+_X1PLUS_FIRST_VERSION: Final = 99
+_X1PLUS_BASE_VERSION: Final = (1, 8, 2, 0)
 
 
 # The states of a print job, as a printer reports them.
@@ -252,6 +269,7 @@ _AMS_MODULES: Final = {
 
 # How a printer tells that it only accepts commands that are signed.
 _FUN_SIGNATURE_REQUIRED: Final = 0x20000000
+_HOME_FLAG_UPGRADE_KIT: Final = 0x04000000
 _FLAG3_AUTHORIZATION_CONTROL: Final = 0x10
 
 
@@ -318,11 +336,6 @@ class AmsInfo:
     firmware_version: str | None = None
     hardware_version: str | None = None
 
-    @property
-    def features(self) -> AmsFeature:
-        """Return what the unit has, which is nothing while its kind is unknown."""
-        return AmsFeature(0) if self.model is None else _AMS_FEATURES[self.model]
-
 
 def _ams_info(modules: list[dict[str, Any]]) -> tuple[AmsInfo, ...]:
     """Return the AMS units among the modules a printer reports."""
@@ -353,11 +366,6 @@ class PrinterInfo:
     firmware_version: str | None = None
     hardware_version: str | None = None
     ams: tuple[AmsInfo, ...] = ()
-
-    @property
-    def features(self) -> PrinterFeature:
-        """Return what the printer has, which is nothing while its model is unknown."""
-        return PrinterFeature(0) if self.model is None else _FEATURES[self.model]
 
     @classmethod
     def from_modules(cls, serial: str, modules: Any) -> Self:
@@ -470,11 +478,6 @@ class Ams:
     temperature: float | None = None
     drying_remaining_minutes: int | None = None
     trays: tuple[AmsTray, ...] = ()
-
-    @property
-    def features(self) -> AmsFeature:
-        """Return what the unit has, which is nothing while its kind is unknown."""
-        return AmsFeature(0) if self.model is None else _AMS_FEATURES[self.model]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -1046,6 +1049,16 @@ def _accepts_commands(report: dict[str, Any]) -> bool:
     return flag3 is None or not flag3 & _FLAG3_AUTHORIZATION_CONTROL
 
 
+def _upgrade_kit_installed(
+    report: dict[str, Any], model: PrinterModel | None
+) -> bool | None:
+    """Return whether a P1P has the kit that makes it a P1S."""
+    if model is not PrinterModel.P1P:
+        return None
+    flags = _as_int(report.get("home_flag"))
+    return None if flags is None else bool(flags & _HOME_FLAG_UPGRADE_KIT)
+
+
 def _camera_stream_enabled(report: dict[str, Any]) -> bool | None:
     """Return whether the printer serves its video stream on the network."""
     ipcam = report.get("ipcam")
@@ -1088,6 +1101,9 @@ class PrinterState:
 
     A printer has one or two extruders, each with its temperature and its
     nozzle. The nozzle rack has no slots on a printer without one.
+
+    `upgrade_kit_installed` tells whether a P1P has the kit that makes it a
+    P1S, with its fans. It is None for other models.
     """
 
     print_state: PrintState | None = None
@@ -1103,6 +1119,7 @@ class PrinterState:
     chamber_light_on: bool | None = None
     wifi_signal: int | None = None
     accepts_commands: bool = True
+    upgrade_kit_installed: bool | None = None
     camera_stream_enabled: bool | None = None
     stage: PrintStage | None = None
     speed_percentage: int | None = None
@@ -1159,6 +1176,7 @@ class PrinterState:
             chamber_light_on=_chamber_light_on(report),
             wifi_signal=_wifi_signal(report),
             accepts_commands=_accepts_commands(report),
+            upgrade_kit_installed=_upgrade_kit_installed(report, model),
             camera_stream_enabled=_camera_stream_enabled(report),
             stage=_stage(report, print_state),
             speed_percentage=_as_int(report.get("spd_mag")),
@@ -1179,3 +1197,39 @@ class PrinterState:
             recording_enabled=_camera_setting(report, "ipcam_record"),
             available_firmware_version=_available_firmware_version(report),
         )
+
+
+def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
+    """Return what a printer has: from its model, and from the kit it reports."""
+    if info.model is None:
+        return PrinterFeature(0)
+    features = _FEATURES[info.model]
+    if state.upgrade_kit_installed:
+        features |= _FANS
+    return features
+
+
+def ams_features(info: PrinterInfo, unit: Ams) -> AmsFeature:
+    """Return what an AMS has: from its kind, and from the firmware of the printer."""
+    if unit.model is None:
+        return AmsFeature(0)
+    features = _AMS_FEATURES[unit.model]
+    if info.model in _AMS_FIRMWARE:
+        first, added = _AMS_FIRMWARE[info.model]
+        if first is None or not _at_least(info.firmware_version, first):
+            features &= ~added
+    return features
+
+
+def _at_least(version: str | None, first: str) -> bool:
+    """Return whether a firmware version is the first one or a later one.
+
+    An unknown version is taken to be recent.
+    """
+    try:
+        numbers = tuple(int(part) for part in (version or "").split("."))
+    except ValueError:
+        return True
+    if numbers[0] >= _X1PLUS_FIRST_VERSION:
+        numbers = _X1PLUS_BASE_VERSION
+    return numbers >= tuple(int(part) for part in first.split("."))

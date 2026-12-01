@@ -228,11 +228,11 @@ async def test_camera_with_the_default_tls_context(
 @pytest.mark.usefixtures("printer")
 async def test_camera_images_feature(client: BambuLabClient) -> None:
     """A printer without a video stream sends images of its camera."""
-    assert PrinterFeature.CAMERA_IMAGES not in client.info.features
+    assert PrinterFeature.CAMERA_IMAGES not in client.features
 
     await client.connect()
 
-    assert PrinterFeature.CAMERA_IMAGES in client.info.features
+    assert PrinterFeature.CAMERA_IMAGES in client.features
     assert client.state.camera_stream_enabled is None
     assert client.camera_stream_url is None
 
@@ -244,7 +244,7 @@ async def test_camera_stream(printer: FakePrinter, client: BambuLabClient) -> No
     printer.status["print"]["ipcam"] = {"ipcam_dev": "1", "rtsp_url": "disable"}
     await client.connect()
 
-    assert PrinterFeature.CAMERA_STREAM in client.info.features
+    assert PrinterFeature.CAMERA_STREAM in client.features
     assert client.state.camera_stream_enabled is False
     assert client.camera_stream_url is None
 

@@ -110,15 +110,23 @@ asyncio.run(main())
 
 The texts that go with the codes of errors are not part of this library. Bambu Lab publishes them.
 
-`client.info.ams` has what each AMS is: its kind, its serial number, and its versions. Its `features`, also on each `Ams` of the state, tell whether the unit measures its humidity and its temperature, and whether it dries its filament. What a unit of a known kind does not measure is None in the state, even when the printer reports a value for it.
+`client.info.ams` has what each AMS is: its kind, its serial number, and its versions.
 
-`client.info.features` tells what the printer has, from its model: its auxiliary fan, its chamber fan, a sensor for the temperature of its chamber, and the kind of access to its camera. A printer that has a part can be read and controlled through it, when it accepts commands (see `client.state.accepts_commands`). It is empty while the model is not known.
+### Features
+
+Once connected, `client.features` tells what the printer has: its auxiliary fan, its chamber fan, a sensor for the temperature of its chamber, and the kind of access to its camera. It comes from the model, and for a P1P from whether it has the kit that makes it a P1S. A printer that has a part can be read and controlled through it, when it accepts commands. It is empty while the model is not known.
+
+`client.ams_features(ams_id)` tells whether an AMS measures its humidity and its temperature, and whether it dries its filament. It comes from the kind of the unit, and from the firmware of the printer, as older firmware does not report these. What a unit of a known kind does not measure is None in the state, even when the printer reports a value for it.
 
 ```python
-from aiobambulab import PrinterFeature
+from aiobambulab import AmsFeature, PrinterFeature
 
-if PrinterFeature.CHAMBER_FAN in client.info.features and client.state.accepts_commands:
+if PrinterFeature.CHAMBER_FAN in client.features and client.state.accepts_commands:
     await client.set_fan_speed(Fan.CHAMBER, 50)
+
+for unit in client.state.ams:
+    if AmsFeature.DRYING in client.ams_features(unit.id):
+        print(unit.drying_remaining_minutes)
 ```
 
 ### Commands
@@ -156,7 +164,7 @@ Printers have one of two kinds of camera access, depending on the model.
 The A1 and P1 series, and the A2L, send images:
 
 ```python
-if PrinterFeature.CAMERA_IMAGES in client.info.features:
+if PrinterFeature.CAMERA_IMAGES in client.features:
     image = await client.camera_image()  # A JPEG image
 ```
 

@@ -33,7 +33,17 @@ from .exceptions import (
     BambuLabError,
     BambuLabSerialMismatchError,
 )
-from .models import SPEED_PROFILES, Fan, PrinterInfo, PrinterState, SpeedProfile
+from .models import (
+    SPEED_PROFILES,
+    AmsFeature,
+    Fan,
+    PrinterFeature,
+    PrinterInfo,
+    PrinterState,
+    SpeedProfile,
+    ams_features,
+    printer_features,
+)
 from .tls import VERIFY_CODE_HOSTNAME_MISMATCH, create_ssl_context
 
 if TYPE_CHECKING:
@@ -197,6 +207,28 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
         return self._state
 
     @property
+    def features(self) -> PrinterFeature:
+        """Return what the printer has, which is nothing while its model is unknown.
+
+        It is known once `connect` returns.
+        """
+        return printer_features(self._info, self._state)
+
+    def ams_features(self, ams_id: int) -> AmsFeature:
+        """Return what an AMS has, which is nothing for one the printer does not report.
+
+        It is known once `connect` returns.
+        """
+        return next(
+            (
+                ams_features(self._info, unit)
+                for unit in self._state.ams
+                if unit.id == ams_id
+            ),
+            AmsFeature(0),
+        )
+
+    @property
     def camera_stream_url(self) -> str | None:
         """Return the address of the video stream of the printer, if it serves one.
 
@@ -214,9 +246,9 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
     async def camera_image(self) -> bytes:
         """Return the most recent image of the camera, as a JPEG.
 
-        Only for a printer with `PrinterFeature.CAMERA_IMAGES`. The first image
-        takes a moment: the connection to the camera only opens when an image
-        is asked for, and closes again when that stops.
+        Only for a printer with `PrinterFeature.CAMERA_IMAGES` in `features`.
+        The first image takes a moment: the connection to the camera only opens
+        when an image is asked for, and closes again when that stops.
 
         Raises:
             BambuLabConnectionError: The camera could not be reached, or the
