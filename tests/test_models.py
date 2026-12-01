@@ -1418,9 +1418,12 @@ def test_ams_features(model: AmsModel | None, features: AmsFeature) -> None:
     ("model", "firmware_version", "features"),
     [
         (PrinterModel.P1S, "01.07.50.17", AmsFeature(0)),
-        (PrinterModel.P1S, "01.07.50.18", AMS_ALL),
+        (PrinterModel.P1S, "01.07.50.18", AMS_SENSORS),
+        (PrinterModel.P1S, "01.08.00.00", AMS_ALL),
         (PrinterModel.A1, "01.06.10.32", AmsFeature(0)),
+        (PrinterModel.A1, "01.06.10.33", AMS_ALL),
         (PrinterModel.X1C, "01.08.50.17", AmsFeature.TEMPERATURE),
+        (PrinterModel.X1C, "01.08.50.18", AMS_SENSORS),
         (PrinterModel.X1C, "01.09.00.00", AMS_ALL),
         # X1Plus has what the version 01.08.02.00 has.
         (PrinterModel.X1C, "99.00.00.10", AmsFeature.TEMPERATURE),

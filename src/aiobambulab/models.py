@@ -176,13 +176,22 @@ _AMS_FEATURES: Final[dict[AmsModel, AmsFeature]] = {
 
 # The first firmware of a printer that reports these for its AMS units. None
 # when no version is known to.
-_AMS_FIRMWARE: Final[dict[PrinterModel, tuple[str | None, AmsFeature]]] = {
-    PrinterModel.A1: ("01.06.10.33", _AMS_ALL),
-    PrinterModel.A1_MINI: ("01.06.10.33", _AMS_ALL),
-    PrinterModel.P1P: ("01.07.50.18", _AMS_ALL),
-    PrinterModel.P1S: ("01.07.50.18", _AMS_ALL),
-    PrinterModel.X1C: ("01.08.50.18", AmsFeature.HUMIDITY | AmsFeature.DRYING),
-    PrinterModel.X1E: (None, AmsFeature.HUMIDITY | AmsFeature.DRYING),
+_AMS_FIRMWARE: Final[dict[PrinterModel, tuple[tuple[str | None, AmsFeature], ...]]] = {
+    PrinterModel.A1: (("01.06.10.33", _AMS_ALL),),
+    PrinterModel.A1_MINI: (("01.06.10.33", _AMS_ALL),),
+    PrinterModel.P1P: (
+        ("01.07.50.18", _AMS_SENSORS),
+        ("01.08.00.00", AmsFeature.DRYING),
+    ),
+    PrinterModel.P1S: (
+        ("01.07.50.18", _AMS_SENSORS),
+        ("01.08.00.00", AmsFeature.DRYING),
+    ),
+    PrinterModel.X1C: (
+        ("01.08.50.18", AmsFeature.HUMIDITY),
+        ("01.09.00.00", AmsFeature.DRYING),
+    ),
+    PrinterModel.X1E: ((None, AmsFeature.HUMIDITY | AmsFeature.DRYING),),
 }
 
 # X1Plus, a firmware for the X1 that is not from Bambu Lab, numbers its
@@ -1214,8 +1223,8 @@ def ams_features(info: PrinterInfo, unit: Ams) -> AmsFeature:
     if unit.model is None:
         return AmsFeature(0)
     features = _AMS_FEATURES[unit.model]
-    if info.model in _AMS_FIRMWARE:
-        first, added = _AMS_FIRMWARE[info.model]
+    thresholds = () if info.model is None else _AMS_FIRMWARE.get(info.model, ())
+    for first, added in thresholds:
         if first is None or not _at_least(info.firmware_version, first):
             features &= ~added
     return features
