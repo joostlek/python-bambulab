@@ -9,6 +9,7 @@ import pytest
 
 from aiobambulab import (
     Ams,
+    AmsFeature,
     AmsInfo,
     AmsModel,
     AmsTray,
@@ -20,6 +21,7 @@ from aiobambulab import (
     FilamentSource,
     Nozzle,
     PrinterError,
+    PrinterFeature,
     PrinterInfo,
     PrinterModel,
     PrinterState,
@@ -30,8 +32,11 @@ from aiobambulab import (
     SpeedProfile,
     TrayState,
 )
+from aiobambulab.models import ams_features, printer_features
 
 from .conftest import SERIAL, load_fixture
+
+STATE = PrinterState()
 
 
 def _report(name: str) -> dict[str, Any]:
@@ -265,6 +270,7 @@ def test_info_tells_the_model_from_the_hardware(
     [
         ("Bambu Lab A1 mini", PrinterModel.A1_MINI, "A1 mini"),
         ("Bambu Lab H2D Pro", PrinterModel.H2D_PRO, "H2D Pro"),
+        ("Bambu Lab P3C", PrinterModel.P3C, "P3C"),
         ("Bambu Lab X1-Carbon", PrinterModel.X1C, "X1 Carbon"),
         ("Bambu Lab Z9", None, "Z9"),
         ("Something else", None, "Something else"),
@@ -1296,3 +1302,142 @@ def test_ams_of_printers_with_a_tool_changer() -> None:
         (32, AmsModel.AMS_3H),
         (36, AmsModel.AMS_3P),
     ]
+
+
+def test_features_of_every_model() -> None:
+    """Each model tells what it has, and has one kind of access to its camera."""
+    for model in PrinterModel:
+        features = printer_features(PrinterInfo(serial=SERIAL, model=model), STATE)
+        assert (PrinterFeature.CAMERA_IMAGES in features) != (
+            PrinterFeature.CAMERA_STREAM in features
+        )
+
+
+FANS = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
+
+
+@pytest.mark.parametrize(
+    ("model", "report", "features"),
+    [
+        (PrinterModel.A1, {}, PrinterFeature.CAMERA_IMAGES),
+        (PrinterModel.P1P, {"home_flag": 0}, PrinterFeature.CAMERA_IMAGES),
+        (
+            PrinterModel.P1P,
+            {"home_flag": 0x0C000000},
+            FANS | PrinterFeature.CAMERA_IMAGES,
+        ),
+        (PrinterModel.P1S, {}, FANS | PrinterFeature.CAMERA_IMAGES),
+        (
+            PrinterModel.H2D,
+            {},
+            FANS | PrinterFeature.CHAMBER_TEMPERATURE | PrinterFeature.CAMERA_STREAM,
+        ),
+        (None, {"home_flag": 0x04000000}, PrinterFeature(0)),
+    ],
+)
+def test_features(
+    model: PrinterModel | None, report: dict[str, Any], features: PrinterFeature
+) -> None:
+    """What a printer has comes from its model and the kit of a P1P."""
+    state = PrinterState.from_report(report, model)
+
+    assert printer_features(PrinterInfo(serial=SERIAL, model=model), state) == features
+
+
+@pytest.mark.parametrize(
+    ("model", "report", "installed"),
+    [
+        (PrinterModel.P1P, {"home_flag": 0x04000000}, True),
+        (PrinterModel.P1P, {"home_flag": -0x7BFFFFFF}, True),
+        (PrinterModel.P1P, {"home_flag": 0x08000000}, False),
+        (PrinterModel.P1P, {}, None),
+        (PrinterModel.P1S, {"home_flag": 0x04000000}, None),
+    ],
+)
+def test_upgrade_kit_installed(
+    model: PrinterModel,
+    report: dict[str, Any],
+    installed: bool | None,  # noqa: FBT001
+) -> None:
+    """Only a P1P tells whether it has the kit that makes it a P1S."""
+    assert PrinterState.from_report(report, model).upgrade_kit_installed is installed
+
+
+def test_values_an_ams_does_not_measure() -> None:
+    """An AMS Lite reports a humidity and a temperature it does not measure."""
+    unit = {"humidity": "5", "humidity_raw": "0", "temp": "0.0", "dry_time": 0}
+    state = PrinterState.from_report(
+        {
+            "ams": {
+                "ams": [
+                    {"id": "0", "info": "1002", **unit},
+                    {"id": "1", "info": "1003", **unit},
+                ]
+            }
+        }
+    )
+
+    assert state.ams == (
+        Ams(id=0, model=AmsModel.AMS_LITE, extruder=ExtruderPosition.RIGHT),
+        Ams(
+            id=1,
+            model=AmsModel.AMS_2_PRO,
+            extruder=ExtruderPosition.RIGHT,
+            humidity_index=5,
+            humidity=0,
+            temperature=0.0,
+            drying_remaining_minutes=0,
+        ),
+    )
+
+
+AMS_SENSORS = AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
+AMS_ALL = AMS_SENSORS | AmsFeature.DRYING
+
+
+@pytest.mark.parametrize(
+    ("model", "features"),
+    [
+        (AmsModel.AMS, AMS_SENSORS),
+        (AmsModel.AMS_LITE, AmsFeature(0)),
+        (AmsModel.AMS_2_PRO, AMS_ALL),
+        (AmsModel.AMS_HT, AMS_ALL),
+        (AmsModel.AMS_3H, AmsFeature.DRYING),
+        (AmsModel.AMS_3P, AmsFeature(0)),
+        (None, AmsFeature(0)),
+    ],
+)
+def test_ams_features(model: AmsModel | None, features: AmsFeature) -> None:
+    """What an AMS has comes from its kind, and is nothing without one."""
+    info = PrinterInfo(serial=SERIAL, model=PrinterModel.H2D)
+
+    assert ams_features(info, Ams(id=0, model=model)) == features
+
+
+@pytest.mark.parametrize(
+    ("model", "firmware_version", "features"),
+    [
+        (PrinterModel.P1S, "01.07.50.17", AmsFeature(0)),
+        (PrinterModel.P1S, "01.07.50.18", AMS_SENSORS),
+        (PrinterModel.P1S, "01.08.00.00", AMS_ALL),
+        (PrinterModel.A1, "01.06.10.32", AmsFeature(0)),
+        (PrinterModel.A1, "01.06.10.33", AMS_ALL),
+        (PrinterModel.X1C, "01.08.50.17", AmsFeature.TEMPERATURE),
+        (PrinterModel.X1C, "01.08.50.18", AMS_SENSORS),
+        (PrinterModel.X1C, "01.09.00.00", AMS_ALL),
+        # X1Plus has what the version 01.08.02.00 has.
+        (PrinterModel.X1C, "99.00.00.10", AmsFeature.TEMPERATURE),
+        (PrinterModel.X1E, "01.09.00.00", AmsFeature.TEMPERATURE),
+        (PrinterModel.P1S, None, AMS_ALL),
+        (PrinterModel.P1S, "", AMS_ALL),
+        (PrinterModel.P1S, "beta", AMS_ALL),
+        (PrinterModel.H2D, "00.00.00.01", AMS_ALL),
+    ],
+)
+def test_ams_features_of_older_firmware(
+    model: PrinterModel, firmware_version: str | None, features: AmsFeature
+) -> None:
+    """Older firmware does not report the humidity, the temperature or the drying."""
+    info = PrinterInfo(serial=SERIAL, model=model, firmware_version=firmware_version)
+
+    assert ams_features(info, Ams(id=0, model=AmsModel.AMS_2_PRO)) == features

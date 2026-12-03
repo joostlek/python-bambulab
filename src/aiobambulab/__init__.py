@@ -11,6 +11,7 @@ from .exceptions import (
 )
 from .models import (
     Ams,
+    AmsFeature,
     AmsInfo,
     AmsModel,
     AmsTray,
@@ -23,6 +24,7 @@ from .models import (
     FilamentSource,
     Nozzle,
     PrinterError,
+    PrinterFeature,
     PrinterInfo,
     PrinterModel,
     PrinterState,
@@ -37,6 +39,7 @@ from .tls import create_ssl_context
 
 __all__ = [
     "Ams",
+    "AmsFeature",
     "AmsInfo",
     "AmsModel",
     "AmsTray",
@@ -58,6 +61,7 @@ __all__ = [
     "PrintStage",
     "PrintState",
     "PrinterError",
+    "PrinterFeature",
     "PrinterInfo",
     "PrinterModel",
     "PrinterState",

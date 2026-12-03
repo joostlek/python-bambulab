@@ -106,11 +106,45 @@ asyncio.run(main())
 - `external_spools`: the spools that are not in an AMS, one for each extruder, with the same as a tray. What remains is only known for a spool with a tag.
 - `timelapse_enabled` and `recording_enabled`: what the camera does during a print job.
 - `sd_card_present`.
+- `upgrade_kit_installed`: whether a P1P has the kit that makes it a P1S. None for other models.
 - `available_firmware_version`: the version the printer can update to, if there is one.
 
 The texts that go with the codes of errors are not part of this library. Bambu Lab publishes them.
 
 `client.info.ams` has what each AMS is: its kind, its serial number, and its versions.
+
+### Features
+
+Not every printer or AMS has the same parts. Once connected, the client tells what this one has, so you only show what exists.
+
+```python
+from aiobambulab import AmsFeature, Fan, PrinterFeature
+
+if PrinterFeature.CHAMBER_FAN in client.features:
+    await client.set_fan_speed(Fan.CHAMBER, 50)
+
+for unit in client.state.ams:
+    if AmsFeature.DRYING in client.ams_features(unit.id):
+        print(unit.drying_remaining_minutes)
+```
+
+`client.features` is a `PrinterFeature`:
+
+- `AUXILIARY_FAN` and `CHAMBER_FAN`: the fans `set_fan_speed` controls next to the part cooling fan.
+- `CHAMBER_TEMPERATURE`: a sensor for `state.chamber_temperature`.
+- `CAMERA_IMAGES` or `CAMERA_STREAM`: how to reach the camera. See [Camera](#camera).
+
+They come from the model. A P1P only has the fans with the kit that makes it a P1S.
+
+`client.ams_features(ams_id)` is an `AmsFeature`:
+
+- `HUMIDITY`: `humidity` and `humidity_index`.
+- `TEMPERATURE`: `temperature`.
+- `DRYING`: `drying_remaining_minutes`.
+
+They come from the kind of the unit, and from the firmware of the printer, since older firmware does not report them. In the state, what a unit does not measure is None, even when the printer sends a value for it.
+
+Both are empty before `connect()` returns, and for a model the library does not know. A printer that has a part still only takes commands for it when `state.accepts_commands` is true.
 
 ### Commands
 
@@ -147,7 +181,7 @@ Printers have one of two kinds of camera access, depending on the model.
 The A1 and P1 series, and the A2L, send images:
 
 ```python
-if client.supports_camera_images:
+if PrinterFeature.CAMERA_IMAGES in client.features:
     image = await client.camera_image()  # A JPEG image
 ```
 

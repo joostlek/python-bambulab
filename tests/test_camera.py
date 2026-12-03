@@ -15,6 +15,7 @@ from aiobambulab import (
     BambuLabClient,
     BambuLabConnectionError,
     BambuLabSerialMismatchError,
+    PrinterFeature,
 )
 
 from .conftest import (
@@ -225,13 +226,13 @@ async def test_camera_with_the_default_tls_context(
 
 
 @pytest.mark.usefixtures("printer")
-async def test_supports_camera_images(client: BambuLabClient) -> None:
+async def test_camera_images_feature(client: BambuLabClient) -> None:
     """A printer without a video stream sends images of its camera."""
-    assert not client.supports_camera_images
+    assert PrinterFeature.CAMERA_IMAGES not in client.features
 
     await client.connect()
 
-    assert client.supports_camera_images
+    assert PrinterFeature.CAMERA_IMAGES in client.features
     assert client.state.camera_stream_enabled is None
     assert client.camera_stream_url is None
 
@@ -243,7 +244,7 @@ async def test_camera_stream(printer: FakePrinter, client: BambuLabClient) -> No
     printer.status["print"]["ipcam"] = {"ipcam_dev": "1", "rtsp_url": "disable"}
     await client.connect()
 
-    assert not client.supports_camera_images
+    assert PrinterFeature.CAMERA_STREAM in client.features
     assert client.state.camera_stream_enabled is False
     assert client.camera_stream_url is None
 
