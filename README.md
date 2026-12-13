@@ -107,7 +107,7 @@ asyncio.run(main())
 - `timelapse_enabled` and `recording_enabled`: what the camera does during a print job.
 - `sd_card_present`.
 - `upgrade_kit_installed`: whether a P1P has the kit that makes it a P1S. None for other models.
-- `door_open` and `top_cover_open`: None for a model without a sensor for them. Only read them from a printer with the feature, see [Features](#features).
+- `door_open` and `top_cover_open`: None for a printer without a sensor for them, and with firmware that does not report it.
 - `available_firmware_version`: the version the printer can update to, if there is one.
 
 The texts that go with the codes of errors are not part of this library. Bambu Lab publishes them.

@@ -1371,6 +1371,28 @@ def test_door_sensor_of_older_firmware(
 
 
 @pytest.mark.parametrize(
+    ("model", "firmware_version", "door_open"),
+    [
+        (PrinterModel.X1C, "01.06.99.99", None),
+        (PrinterModel.X1C, "01.07.00.00", True),
+        (PrinterModel.X1E, "01.01.01.00", None),
+        (PrinterModel.X1E, "01.01.02.00", True),
+    ],
+)
+def test_door_of_older_firmware(
+    model: PrinterModel,
+    firmware_version: str,
+    door_open: bool | None,  # noqa: FBT001
+) -> None:
+    """The door is not known with firmware that does not report it."""
+    state = PrinterState.from_report(
+        {"home_flag": -1058546177}, model, firmware_version
+    )
+
+    assert state.door_open is door_open
+
+
+@pytest.mark.parametrize(
     ("model", "report", "door_open", "top_cover_open"),
     [
         (PrinterModel.H2D, {"stat": "46258008"}, False, False),

@@ -607,7 +607,9 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
 
         if not (self._has_info and self._has_report):
             return
-        state = PrinterState.from_report(self._report, self._info.model)
+        state = PrinterState.from_report(
+            self._report, self._info.model, self._info.firmware_version
+        )
         if self._available and state == self._state and not info_changed:
             return
         self._state = state

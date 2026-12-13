@@ -1086,11 +1086,12 @@ def _upgrade_kit_installed(
 def _is_open(
     report: dict[str, Any],
     model: PrinterModel | None,
+    firmware_version: str | None,
     sensor: PrinterFeature,
     flag: int,
 ) -> bool | None:
     """Return whether the door or the top cover is open."""
-    if model is None or sensor not in _FEATURES[model]:
+    if sensor not in _model_features(model, firmware_version):
         return None
     if model in _DOOR_IN_HOME_FLAG:
         flags = _as_int(report.get("home_flag"))
@@ -1149,9 +1150,8 @@ class PrinterState:
     `upgrade_kit_installed` tells whether a P1P has the kit that makes it a
     P1S, with its fans. It is None for other models.
 
-    `door_open` and `top_cover_open` are None for a model without a sensor for
-    them. Older firmware of an X1 reports a closed door whatever it is, so
-    only read it from a printer with `PrinterFeature.DOOR_SENSOR`.
+    `door_open` and `top_cover_open` are None for a printer without a sensor
+    for them, and with firmware that does not report it.
     """
 
     print_state: PrintState | None = None
@@ -1190,9 +1190,15 @@ class PrinterState:
 
     @classmethod
     def from_report(
-        cls, report: dict[str, Any], model: PrinterModel | None = None
+        cls,
+        report: dict[str, Any],
+        model: PrinterModel | None = None,
+        firmware_version: str | None = None,
     ) -> Self:
-        """Create the state from the status a printer reports."""
+        """Create the state from the status a printer reports.
+
+        An unknown firmware version is taken to be recent.
+        """
         speed_level = _as_int(report.get("spd_lvl"))
         print_state = _print_state(report)
         sd_card = report.get("sdcard")
@@ -1246,11 +1252,34 @@ class PrinterState:
             timelapse_enabled=_camera_setting(report, "timelapse"),
             recording_enabled=_camera_setting(report, "ipcam_record"),
             available_firmware_version=_available_firmware_version(report),
-            door_open=_is_open(report, model, PrinterFeature.DOOR_SENSOR, _DOOR_OPEN),
+            door_open=_is_open(
+                report,
+                model,
+                firmware_version,
+                PrinterFeature.DOOR_SENSOR,
+                _DOOR_OPEN,
+            ),
             top_cover_open=_is_open(
-                report, model, PrinterFeature.TOP_COVER_SENSOR, _TOP_COVER_OPEN
+                report,
+                model,
+                firmware_version,
+                PrinterFeature.TOP_COVER_SENSOR,
+                _TOP_COVER_OPEN,
             ),
         )
+
+
+def _model_features(
+    model: PrinterModel | None, firmware_version: str | None
+) -> PrinterFeature:
+    """Return what a model has with a firmware, which is nothing when unknown."""
+    if model is None:
+        return PrinterFeature(0)
+    features = _FEATURES[model]
+    for first, added in _FIRMWARE.get(model, ()):
+        if not _at_least(firmware_version, first):
+            features &= ~added
+    return features
 
 
 def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
@@ -1258,12 +1287,7 @@ def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
 
     It comes from its model, its firmware and the kit it reports.
     """
-    if info.model is None:
-        return PrinterFeature(0)
-    features = _FEATURES[info.model]
-    for first, added in _FIRMWARE.get(info.model, ()):
-        if not _at_least(info.firmware_version, first):
-            features &= ~added
+    features = _model_features(info.model, info.firmware_version)
     if state.upgrade_kit_installed:
         features |= _FANS
     return features
