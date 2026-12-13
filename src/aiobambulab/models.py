@@ -143,25 +143,25 @@ _MODEL_ALIASES: Final = {"X1-Carbon": PrinterModel.X1C}
 
 _FANS: Final = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
 _CHAMBER: Final = _FANS | PrinterFeature.CHAMBER_TEMPERATURE
-_CLOSED: Final = _CHAMBER | PrinterFeature.CAMERA_STREAM | PrinterFeature.DOOR_SENSOR
-_CLOSED_WITH_TOP_COVER: Final = _CLOSED | PrinterFeature.TOP_COVER_SENSOR
+_DOOR: Final = PrinterFeature.DOOR_SENSOR
+_DOOR_AND_COVER: Final = _DOOR | PrinterFeature.TOP_COVER_SENSOR
 
 _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
     PrinterModel.A1: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.A1_MINI: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.A2L: PrinterFeature.CAMERA_IMAGES,
-    PrinterModel.H2C: _CLOSED_WITH_TOP_COVER,
-    PrinterModel.H2D: _CLOSED_WITH_TOP_COVER,
-    PrinterModel.H2D_PRO: _CLOSED_WITH_TOP_COVER,
-    PrinterModel.H2S: _CLOSED_WITH_TOP_COVER,
-    PrinterModel.H3C: _CLOSED,
+    PrinterModel.H2C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
+    PrinterModel.H2D: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
+    PrinterModel.H2D_PRO: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
+    PrinterModel.H2S: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
+    PrinterModel.H3C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
     PrinterModel.P1P: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P1S: _FANS | PrinterFeature.CAMERA_IMAGES,
-    PrinterModel.P2S: _CLOSED,
-    PrinterModel.P3C: _CLOSED,
-    PrinterModel.X1C: _CLOSED,
-    PrinterModel.X1E: _CLOSED,
-    PrinterModel.X2D: _CLOSED,
+    PrinterModel.P2S: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.P3C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.X1C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.X1E: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.X2D: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
 }
 
 # The first firmware of a printer that reports these.
