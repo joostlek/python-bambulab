@@ -267,6 +267,7 @@ _LAST_RACK_SLOT: Final = 31
 _RACK_SLOTS: Final = 6
 # The printers that change whole tools have one slot for each tool.
 _TOOLS: Final = {PrinterModel.H3C: 9, PrinterModel.P3C: 7}
+_LAST_TOOL_SLOT: Final = _FIRST_RACK_SLOT + max(_TOOLS.values())
 
 # What the second to last digit of what a zone of an AMS reports about itself
 # is while the zone dries: it checks, or it heats.
@@ -944,7 +945,8 @@ def _nozzle_rack(
     """Return the slots of the nozzle rack, or nothing without a rack."""
     device = report.get("device")
     # A printer that changes tools always has its rack.
-    has_rack = _changes_tools(report, model) or (
+    changes_tools = _changes_tools(report, model)
+    has_rack = changes_tools or (
         isinstance(device, dict) and isinstance(device.get("holder"), dict)
     )
     last = max(nozzles, default=0)
@@ -953,6 +955,9 @@ def _nozzle_rack(
     count = _RACK_SLOTS if model is None else _TOOLS.get(model, _RACK_SLOTS)
     places = range(_FIRST_RACK_SLOT, max(last + 1, _FIRST_RACK_SLOT + count))
     home = _mounted_from(report, nozzles, places)
+    if changes_tools and home is not None and places.stop <= home < _LAST_TOOL_SLOT:
+        # The tool on the toolhead may belong after the last one that is docked.
+        places = range(_FIRST_RACK_SLOT, home + 1)
     slots = []
     for place in places:
         number = place - _FIRST_RACK_SLOT + 1

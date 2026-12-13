@@ -1484,6 +1484,28 @@ def test_nozzle_rack_of_a_tool_changer_of_an_unknown_model() -> None:
     assert [slot.state for slot in rack] == ["mounted"] + ["empty"] * 5
 
 
+@pytest.mark.parametrize(
+    ("address", "slots"),
+    [(8, 9), (9, 8)],
+    ids=["last_tool", "address_past_the_last_tool"],
+)
+def test_last_tool_mounted_on_a_tool_changer_of_an_unknown_model(
+    address: int, slots: int
+) -> None:
+    """The rack keeps the slot of the tool on the toolhead, also without its model."""
+    report = _tool_changer_report(0x2000)
+    report["device"]["nozzle"]["info"] = [
+        {"id": 0, "addr_id": address, "type": "HS01", "snow": 0x2000},
+        *({"id": 16 + tool, "type": "HS01"} for tool in range(8)),
+    ]
+
+    rack = PrinterState.from_report(report).nozzle_rack
+
+    assert len(rack) == slots
+    assert [slot.state for slot in rack[:8]] == ["docked"] * 8
+    assert [slot.state for slot in rack[8:]] == ["mounted"] * (slots - 8)
+
+
 def test_tool_changer_that_does_not_report_its_ams() -> None:
     """The model tells that a printer changes tools, also without its AMS."""
     report = _tool_changer_report(
