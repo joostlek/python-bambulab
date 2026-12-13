@@ -839,8 +839,8 @@ async def test_update_of_a_tray(printer: FakePrinter, client: BambuLabClient) ->
                 "id": "0",
                 "humidity": "4",
                 "tray": [
-                    {"id": "0", "tray_type": "PLA", "remain": 80},
-                    {"id": "1", "tray_type": "PETG", "remain": 50},
+                    {"id": "0", "tray_type": "PLA", "tag_uid": "A1", "remain": 80},
+                    {"id": "1", "tray_type": "PETG", "tag_uid": "B2", "remain": 50},
                 ],
             }
         ],
