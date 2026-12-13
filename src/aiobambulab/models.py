@@ -873,7 +873,8 @@ def _extruders(
         temperature = _as_int(entry.get("temp"))
         if temperature is not None and temperature < 0:
             temperature = None
-        nozzle_id = _as_int(entry.get("hnow"))
+        # The tool on the toolhead is the nozzle, whichever the extruder names.
+        nozzle_id = 0 if tool is not None else _as_int(entry.get("hnow"))
         extruder = Extruder(
             position=_EXTRUDER_POSITIONS[extruder_id],
             temperature=None if temperature is None else temperature & 0xFFFF,

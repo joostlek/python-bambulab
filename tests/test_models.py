@@ -1506,6 +1506,23 @@ def test_last_tool_mounted_on_a_tool_changer_of_an_unknown_model(
     assert [slot.state for slot in rack[8:]] == ["mounted"] * (slots - 8)
 
 
+def test_mounted_tool_while_the_extruder_names_a_parked_one() -> None:
+    """The nozzle of the extruder is the tool it holds, like its filament."""
+    report = _tool_changer_report(0x2000)
+    report["device"]["extruder"]["info"][0]["hnow"] = 17
+    report["device"]["nozzle"]["info"].append(
+        {"id": 17, "addr_id": 1, "type": "HH01", "diameter": 0.8}
+    )
+
+    state = PrinterState.from_report(report, PrinterModel.H3C)
+
+    (extruder,) = state.extruders
+    assert extruder.nozzle is not None
+    assert extruder.nozzle.type == "HS01"
+    assert extruder.nozzle == state.nozzle_rack[0].nozzle
+    assert extruder.filament_source == FilamentSource(ams_id=32, tray_id=0)
+
+
 def test_tool_changer_that_does_not_report_its_ams() -> None:
     """The model tells that a printer changes tools, also without its AMS."""
     report = _tool_changer_report(
