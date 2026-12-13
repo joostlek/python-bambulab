@@ -887,13 +887,7 @@ def _extruders(
                 if parked
                 else nozzles.get(extruder_id if nozzle_id is None else nozzle_id)
             ),
-            filament_source=(
-                None
-                if parked
-                else _filament_source(
-                    (tool or entry).get("snow"), _built_in_ams(report)
-                )
-            ),
+            filament_source=_extruder_filament_source(report, model, entry, tool),
         )
         if extruder.active and (legacy := _legacy_extruder(report)):
             # What the printer also reports about the extruder that prints,
@@ -908,6 +902,22 @@ def _extruders(
                 extruder = replace(extruder, nozzle=legacy[0].nozzle)
         extruders.append(extruder)
     return tuple(extruders)
+
+
+def _extruder_filament_source(
+    report: dict[str, Any],
+    model: PrinterModel | None,
+    entry: dict[str, Any],
+    tool: dict[str, Any] | None,
+) -> FilamentSource | None:
+    """Return where the filament in an extruder comes from."""
+    if not _changes_tools(report, model):
+        return _filament_source((tool or entry).get("snow"))
+    built_in = _built_in_ams(report)
+    # The spools of a printer that changes tools are in its built-in AMS.
+    if tool is None or built_in is None:
+        return None
+    return _filament_source(tool.get("snow"), built_in)
 
 
 def _mounted_tool(report: dict[str, Any]) -> dict[str, Any] | None:

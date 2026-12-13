@@ -1538,6 +1538,23 @@ def test_tool_changer_that_does_not_report_its_ams() -> None:
     assert not state.external_spools
 
 
+@pytest.mark.parametrize("snow", [0x2000, 0xFF00], ids=["tray", "spool"])
+def test_mounted_tool_of_a_tool_changer_that_does_not_report_its_ams(
+    snow: int,
+) -> None:
+    """A tool has no filament source while the AMS it is in is not reported."""
+    report = _tool_changer_report(snow, {"id": "255", "tray_type": "TPU"})
+    del report["ams"]
+
+    state = PrinterState.from_report(report, PrinterModel.H3C)
+
+    (extruder,) = state.extruders
+    assert extruder.nozzle is not None
+    assert extruder.filament_source is None
+    assert not state.ams
+    assert not state.external_spools
+
+
 @pytest.mark.parametrize(
     "nozzle",
     [
