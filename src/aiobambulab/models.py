@@ -841,8 +841,13 @@ def _legacy_extruder(report: dict[str, Any]) -> tuple[Extruder, ...]:
     )
 
 
+def _changes_tools(report: dict[str, Any], model: PrinterModel | None) -> bool:
+    """Return whether the printer changes whole tools."""
+    return model in _TOOLS or _built_in_ams(report) is not None
+
+
 def _extruders(
-    report: dict[str, Any], nozzles: dict[int, Nozzle]
+    report: dict[str, Any], nozzles: dict[int, Nozzle], model: PrinterModel | None
 ) -> tuple[Extruder, ...]:
     """Return the extruders of the printer, the right one first."""
     block = _device(report, "extruder")
@@ -856,11 +861,10 @@ def _extruders(
     # The low 4 bits hold the number of extruders, the next 4 bits hold the
     # one that prints. That is none of them while the printer switches.
     active = (_as_int(block.get("state")) or 0) >> 4 & 0xF
-    built_in = _built_in_ams(report)
     # The extruder of a printer that changes tools keeps reporting the filament
     # and the nozzle of the last tool. Each tool tells its own.
     tool = _mounted_tool(report)
-    parked = built_in is not None and tool is None
+    parked = _changes_tools(report, model) and tool is None
     extruders = []
     for extruder_id, entry in sorted(entries.items()):
         # The low 16 bits hold the current temperature, the high 16 bits hold
@@ -880,7 +884,9 @@ def _extruders(
             filament_source=(
                 None
                 if parked
-                else _filament_source((tool or entry).get("snow"), built_in)
+                else _filament_source(
+                    (tool or entry).get("snow"), _built_in_ams(report)
+                )
             ),
         )
         if extruder.active and (legacy := _legacy_extruder(report)):
@@ -1140,8 +1146,6 @@ def _external_spools(
     extruders: int,
 ) -> tuple[ExternalSpool, ...]:
     """Return the external spools of the printer, the right one first."""
-    if _built_in_ams(report) is not None:
-        return ()
     filaments = {
         _EXTERNAL_SPOOLS[spool_id]: _external_filament(slot)
         for slot in _entries(report.get("vir_slot"))
@@ -1380,7 +1384,7 @@ class PrinterState:
         print_state = _print_state(report)
         sd_card = report.get("sdcard")
         nozzles = _nozzles(report)
-        extruders = _extruders(report, nozzles)
+        extruders = _extruders(report, nozzles, model)
         active_source = next(
             (extruder.filament_source for extruder in extruders if extruder.active),
             _legacy_filament_source(report) if not extruders else None,
@@ -1422,8 +1426,11 @@ class PrinterState:
             extruders=extruders,
             nozzle_rack=_nozzle_rack(report, nozzles, model),
             ams=_ams(report, active_source, loaded),
-            external_spools=_external_spools(
-                report, active_source, loaded, len(extruders)
+            # The spools of a printer that changes tools are in its built-in AMS.
+            external_spools=(
+                ()
+                if _changes_tools(report, model)
+                else _external_spools(report, active_source, loaded, len(extruders))
             ),
             sd_card_present=sd_card if isinstance(sd_card, bool) else None,
             timelapse_enabled=_camera_setting(report, "timelapse"),

@@ -1466,6 +1466,21 @@ def test_external_spools_of_a_printer_with_a_tool_changer(
     assert unit.drying_remaining_minutes == 45
 
 
+def test_tool_changer_that_does_not_report_its_ams() -> None:
+    """The model tells that a printer changes tools, also without its AMS."""
+    report = _tool_changer_report(
+        0x2000, {"id": "255", "tray_type": "TPU"}, parked=True
+    )
+    del report["ams"]
+
+    state = PrinterState.from_report(report, PrinterModel.H3C)
+
+    (extruder,) = state.extruders
+    assert extruder.nozzle is None
+    assert extruder.filament_source is None
+    assert not state.external_spools
+
+
 @pytest.mark.parametrize(
     "nozzle",
     [
