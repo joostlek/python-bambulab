@@ -1466,6 +1466,24 @@ def test_external_spools_of_a_printer_with_a_tool_changer(
     assert unit.drying_remaining_minutes == 45
 
 
+def test_parked_tool_that_the_extruder_still_names() -> None:
+    """A tool in the rack is not on the extruder, whatever the extruder reports."""
+    report = _tool_changer_report(0x2000, parked=True)
+    report["device"]["extruder"]["info"][0]["hnow"] = 16
+
+    state = PrinterState.from_report(report, PrinterModel.H3C)
+
+    assert state.extruders[0].nozzle is None
+    assert state.nozzle_rack[0].state is RackSlotState.DOCKED
+
+
+def test_nozzle_rack_of_a_tool_changer_of_an_unknown_model() -> None:
+    """The built-in AMS tells that a printer has a rack, also without its model."""
+    rack = PrinterState.from_report(_tool_changer_report(0x2000)).nozzle_rack
+
+    assert [slot.state for slot in rack] == ["mounted"] + ["empty"] * 5
+
+
 def test_tool_changer_that_does_not_report_its_ams() -> None:
     """The model tells that a printer changes tools, also without its AMS."""
     report = _tool_changer_report(

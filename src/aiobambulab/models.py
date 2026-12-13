@@ -880,7 +880,11 @@ def _extruders(
                 None if temperature is None else temperature >> 16 & 0xFFFF
             ),
             active=extruder_id == active,
-            nozzle=nozzles.get(extruder_id if nozzle_id is None else nozzle_id),
+            nozzle=(
+                None
+                if parked
+                else nozzles.get(extruder_id if nozzle_id is None else nozzle_id)
+            ),
             filament_source=(
                 None
                 if parked
@@ -940,7 +944,7 @@ def _nozzle_rack(
     """Return the slots of the nozzle rack, or nothing without a rack."""
     device = report.get("device")
     # A printer that changes tools always has its rack.
-    has_rack = model in _TOOLS or (
+    has_rack = _changes_tools(report, model) or (
         isinstance(device, dict) and isinstance(device.get("holder"), dict)
     )
     last = max(nozzles, default=0)
