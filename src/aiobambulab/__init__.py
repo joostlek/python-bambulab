@@ -23,6 +23,8 @@ from .models import (
     Filament,
     FilamentSource,
     Nozzle,
+    NozzleFlow,
+    NozzleMaterial,
     PrinterError,
     PrinterFeature,
     PrinterInfo,
@@ -32,6 +34,7 @@ from .models import (
     RackSlot,
     RackSlotState,
     SpeedProfile,
+    ToolType,
     TrayState,
 )
 from .stages import PrintStage
@@ -58,6 +61,8 @@ __all__ = [
     "Filament",
     "FilamentSource",
     "Nozzle",
+    "NozzleFlow",
+    "NozzleMaterial",
     "PrintStage",
     "PrintState",
     "PrinterError",
@@ -68,6 +73,7 @@ __all__ = [
     "RackSlot",
     "RackSlotState",
     "SpeedProfile",
+    "ToolType",
     "TrayState",
     "create_ssl_context",
     "discover",
