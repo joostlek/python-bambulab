@@ -1016,12 +1016,29 @@ def _rack_report(nozzle: Any, holder: Any = None) -> dict[str, Any]:
             ["empty"] * 6,
         ),
         (
+            # The printer names a slot that holds another nozzle.
+            _rack_report(
+                {
+                    "info": [
+                        {"id": 0, "sn": "A"},
+                        *({"id": 16 + slot, "sn": "B"} for slot in (0, 1, 2, 4, 5)),
+                    ],
+                    "tar_id": 16,
+                }
+            ),
+            ["docked"] * 3 + ["mounted"] + ["docked"] * 2,
+        ),
+        (
             _rack_report({"info": [{"id": 24, "sn": "B"}]}),
             ["empty"] * 8 + ["docked"],
         ),
         (
-            # A printer with nine tools tells where each one belongs. That is
-            # not read: the slot of the tool on the toolhead shows as empty.
+            # A tool that did not tell its serial number yet tells where it belongs.
+            _rack_report({"info": [{"id": 0, "addr_id": 2, "sn": "N/A"}]}, {}),
+            ["empty"] * 2 + ["mounted"] + ["empty"] * 3,
+        ),
+        (
+            # A printer with nine tools tells where each one belongs.
             _rack_report(
                 {
                     "exist": 0b1_1111_0111_0000_0000_0000_0001,
@@ -1034,7 +1051,7 @@ def _rack_report(nozzle: Any, holder: Any = None) -> dict[str, Any]:
                     ],
                 }
             ),
-            ["docked"] * 3 + ["empty"] + ["docked"] * 5,
+            ["docked"] * 3 + ["mounted"] + ["docked"] * 5,
         ),
         (
             # A rack does not have more slots than there are ids for them.
@@ -1053,6 +1070,22 @@ def test_nozzle_rack(report: dict[str, Any], states: list[str]) -> None:
     assert [slot.number for slot in rack] == list(range(1, len(states) + 1))
     assert [slot.state for slot in rack] == states
     assert all((slot.nozzle is None) == (slot.state == "empty") for slot in rack)
+
+
+@pytest.mark.parametrize(
+    ("model", "slots"),
+    [
+        (PrinterModel.H2C, 6),
+        (PrinterModel.H3C, 9),
+        (PrinterModel.P3C, 7),
+        (None, 6),
+    ],
+)
+def test_size_of_the_nozzle_rack(model: PrinterModel | None, slots: int) -> None:
+    """The rack has all its slots, also when the last ones are empty."""
+    report = _rack_report({"info": []}, {"pos": 3})
+
+    assert len(PrinterState.from_report(report, model).nozzle_rack) == slots
 
 
 @pytest.mark.parametrize(
@@ -1302,6 +1335,166 @@ def test_ams_of_printers_with_a_tool_changer() -> None:
         (32, AmsModel.AMS_3H),
         (36, AmsModel.AMS_3P),
     ]
+
+
+@pytest.mark.parametrize(
+    ("module", "expected"),
+    [
+        ({"name": "n10a", "id": 33}, [(33, AmsModel.AMS_3H)]),
+        ({"name": "n10a"}, [(32, AmsModel.AMS_3H)]),
+        ({"name": "n11a"}, [(36, AmsModel.AMS_3P)]),
+        # Only a built-in unit is known without an id in its name.
+        ({"name": "n3f", "id": 1}, []),
+    ],
+)
+def test_info_of_a_built_in_ams(
+    module: dict[str, Any], expected: list[tuple[int, AmsModel]]
+) -> None:
+    """The module of a built-in AMS does not always tell the id of the unit."""
+    info = PrinterInfo.from_modules(SERIAL, [module])
+
+    assert [(unit.id, unit.model) for unit in info.ams] == expected
+
+
+def _tool_changer_report(
+    snow: int, *spools: dict[str, Any], parked: bool = False
+) -> dict[str, Any]:
+    """Return the report of an H3C with PLA in the first tray of its AMS."""
+    tool = {"id": 16 if parked else 0, "addr_id": 0, "type": "HS01", "snow": snow}
+    return {
+        "ams": {
+            "ams": [
+                {
+                    "id": "32",
+                    "info": "240002006",
+                    "zone_info": [
+                        {"dry_time": 45, "info": "240002026"},
+                        {"dry_time": 45, "info": "240002006"},
+                    ],
+                    "tray": [
+                        {"id": "0", "tray_type": "PLA"},
+                        *({"id": str(tray), "state": 160} for tray in range(1, 9)),
+                        {"state": 160},
+                    ],
+                }
+            ]
+        },
+        "device": {
+            "extruder": {"info": [{"id": 0, "snow": 0x2000}], "state": 1},
+            "nozzle": {"info": [tool]},
+        },
+        "nozzle_diameter": "0.4",
+        "nozzle_type": "HS01-0.4",
+        "vir_slot": [
+            *({"id": str(spool), "tray_type": "", "state": 1} for spool in (247, 254)),
+            *spools,
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("snow", "spools", "filaments", "loaded"),
+    [
+        (0x2000, [], {0: "PLA"}, [0]),
+        # The spools count down from 255, for the first tool.
+        (
+            0xF800,
+            [{"id": "248", "tray_type": "TPU"}],
+            {0: "PLA", 7: "TPU"},
+            [7],
+        ),
+        (0xFE00, [{"id": "254", "tray_type": "TPU"}], {0: "PLA", 1: "TPU"}, [1]),
+        # A spool in the AMS goes before one next to the printer, unless the
+        # tool is fed from that one.
+        (0xFFFF, [{"id": "255", "tray_type": "TPU"}], {0: "PLA"}, []),
+        (0xFF00, [{"id": "255", "tray_type": "TPU"}], {0: "TPU"}, [0]),
+        (0xFF00, [], {0: "PLA"}, [0]),
+    ],
+)
+def test_external_spools_of_a_printer_with_a_tool_changer(
+    snow: int,
+    spools: list[dict[str, Any]],
+    filaments: dict[int, str],
+    loaded: list[int],
+) -> None:
+    """The external spool of a tool is in the tray of that tool."""
+    state = PrinterState.from_report(
+        _tool_changer_report(snow, *spools), PrinterModel.H3C
+    )
+
+    (unit,) = state.ams
+    assert not state.external_spools
+    assert len(unit.trays) == 9
+    assert {
+        tray.id: tray.filament.type for tray in unit.trays if tray.filament
+    } == filaments
+    assert [tray.id for tray in unit.trays if tray.state == "loaded"] == loaded
+    assert unit.drying_remaining_minutes == 45
+
+
+@pytest.mark.parametrize(
+    "nozzle",
+    [
+        pytest.param({}, id="parked"),
+        pytest.param(
+            # What the tool reported while it was on the toolhead is kept.
+            {"exist": 1 << 16, "info": [{"id": 0, "addr_id": 0, "snow": 0x2000}]},
+            id="parked_after_printing",
+        ),
+    ],
+)
+def test_tool_changer_without_a_tool_on_the_toolhead(nozzle: dict[str, Any]) -> None:
+    """A printer that parked its tools has no nozzle and no filament loaded."""
+    report = _tool_changer_report(0x2000, parked=True)
+    report["ams"]["ams"][0]["zone_info"][0]["info"] = "240002006"
+    parked = report["device"]["nozzle"]
+    report["device"]["nozzle"] = {
+        **nozzle,
+        "info": [*nozzle.get("info", []), *parked["info"]],
+    }
+    state = PrinterState.from_report(report, PrinterModel.H3C)
+
+    (extruder,) = state.extruders
+    assert extruder.nozzle is None
+    assert extruder.filament_source is None
+    (unit,) = state.ams
+    assert unit.trays[0] == AmsTray(
+        id=0, filament=Filament(type="PLA"), state=TrayState.READY
+    )
+    assert state.nozzle_rack[0].state is RackSlotState.DOCKED
+    # A zone keeps the time of the last time it dried.
+    assert unit.drying_remaining_minutes == 0
+
+
+def test_info_of_an_ams_without_a_serial() -> None:
+    """An AMS that the printer did not identify yet has no serial number."""
+    info = PrinterInfo.from_modules(SERIAL, [{"name": "n3f/0", "sn": "N/A"}])
+
+    assert info.ams == (AmsInfo(id=0, model=AmsModel.AMS_2_PRO),)
+
+
+def test_ams_lite_of_an_a2l() -> None:
+    """The AMS Lite of an A2L has a kind of its own."""
+    state = PrinterState.from_report(
+        {"ams": {"ams": [{"id": "16", "info": "30001005", "humidity": "5"}]}}
+    )
+
+    assert state.ams == (
+        Ams(id=16, model=AmsModel.AMS_LITE, extruder=ExtruderPosition.RIGHT),
+    )
+
+
+def test_ams_features_without_a_kind_in_the_status() -> None:
+    """Older firmware only tells the kind of an AMS with its version."""
+    info = PrinterInfo(
+        serial=SERIAL,
+        model=PrinterModel.X1C,
+        firmware_version="01.08.02.00",
+        ams=(AmsInfo(id=0, model=AmsModel.AMS),),
+    )
+
+    assert ams_features(info, Ams(id=0)) == AmsFeature.TEMPERATURE
+    assert ams_features(info, Ams(id=1)) == AmsFeature(0)
 
 
 def test_features_of_every_model() -> None:
