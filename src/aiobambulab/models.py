@@ -136,6 +136,32 @@ class RackSlotState(StrEnum):
     EMPTY = "empty"
 
 
+class ToolType(StrEnum):
+    """What the part on an extruder, or in a slot of the rack, is made to do."""
+
+    NOZZLE = "nozzle"
+    CUTTER = "cutter"
+    PEN = "pen"
+
+
+class NozzleMaterial(StrEnum):
+    """What a nozzle is made of."""
+
+    STAINLESS_STEEL = "stainless_steel"
+    HARDENED_STEEL = "hardened_steel"
+    TUNGSTEN_CARBIDE = "tungsten_carbide"
+
+
+class NozzleFlow(StrEnum):
+    """How much filament a nozzle is made to let through."""
+
+    STANDARD = "standard"
+    HIGH = "high"
+    TPU_HIGH = "tpu_high"
+    TPU_285 = "tpu_285"
+    E3D_HIGH = "e3d_high"
+
+
 _PRODUCT_NAME_PREFIX: Final = "Bambu Lab "
 
 # Product names that differ from the name of the model.
@@ -268,6 +294,26 @@ _RACK_SLOTS: Final = 6
 # The printers that change whole tools have one slot for each tool.
 _TOOLS: Final = {PrinterModel.H3C: 9, PrinterModel.P3C: 7}
 _LAST_TOOL_SLOT: Final = _FIRST_RACK_SLOT + max(_TOOLS.values())
+
+# A printer reports the type of a nozzle as a code like `HS01`: the letter of a
+# nozzle, its flow, and two digits for its material.
+_NOZZLE_CODE_LENGTH: Final = 4
+_NOZZLE_FLOWS: Final = {
+    "S": NozzleFlow.STANDARD,
+    "A": NozzleFlow.STANDARD,
+    "X": NozzleFlow.STANDARD,
+    "H": NozzleFlow.HIGH,
+    "E": NozzleFlow.HIGH,
+    "U": NozzleFlow.TPU_HIGH,
+    "T": NozzleFlow.TPU_285,
+    "B": NozzleFlow.E3D_HIGH,
+}
+_NOZZLE_MATERIALS: Final = {
+    "00": NozzleMaterial.STAINLESS_STEEL,
+    "01": NozzleMaterial.HARDENED_STEEL,
+    "05": NozzleMaterial.TUNGSTEN_CARBIDE,
+}
+_UNKNOWN_NOZZLE: Final = "N/A"
 
 # What the second to last digit of what a zone of an AMS reports about itself
 # is while the zone dries: it checks, or it heats.
@@ -575,13 +621,51 @@ class Nozzle:
     """A nozzle: the part that can be taken off an extruder.
 
     Only a nozzle that the printer can tell apart has a serial number, and a
-    time that it printed for.
+    time that it printed for. The type is the one the printer reports, which
+    tells the tool, the material and the flow.
+
+    A printer reports any other tool that goes in the place of a nozzle as one,
+    without a material and a flow.
     """
 
     diameter: float | None = None
     type: str | None = None
     serial: str | None = None
     print_time: timedelta | None = None
+
+    @property
+    def _code(self) -> str | None:
+        """Return the type if it is a code, and not the name of a material."""
+        kind = self.type
+        if kind is None or len(kind) < _NOZZLE_CODE_LENGTH or not kind[0].isupper():
+            return None
+        return kind
+
+    @property
+    def tool(self) -> ToolType | None:
+        """Return what the part is made to do, or None if that is not known."""
+        if self.material is not None or self.type == _UNKNOWN_NOZZLE:
+            return ToolType.NOZZLE
+        if (code := self._code) is None:
+            return None
+        if code[0] == "C":
+            return ToolType.PEN if code[1] == "E" else ToolType.CUTTER
+        return ToolType.NOZZLE if code[0] == "H" else None
+
+    @property
+    def material(self) -> NozzleMaterial | None:
+        """Return what the nozzle is made of."""
+        if (code := self._code) is not None:
+            return _NOZZLE_MATERIALS.get(code[2:4]) if code[0] == "H" else None
+        # Printers with older firmware report the name of the material.
+        return next((item for item in NozzleMaterial if item == self.type), None)
+
+    @property
+    def flow(self) -> NozzleFlow | None:
+        """Return how much filament the nozzle is made to let through."""
+        if (code := self._code) is None or code[0] != "H":
+            return None
+        return _NOZZLE_FLOWS.get(code[1])
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

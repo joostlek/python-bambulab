@@ -20,6 +20,8 @@ from aiobambulab import (
     Filament,
     FilamentSource,
     Nozzle,
+    NozzleFlow,
+    NozzleMaterial,
     PrinterError,
     PrinterFeature,
     PrinterInfo,
@@ -30,6 +32,7 @@ from aiobambulab import (
     RackSlot,
     RackSlotState,
     SpeedProfile,
+    ToolType,
     TrayState,
 )
 from aiobambulab.models import ams_features, printer_features
@@ -1086,6 +1089,54 @@ def test_size_of_the_nozzle_rack(model: PrinterModel | None, slots: int) -> None
     report = _rack_report({"info": []}, {"pos": 3})
 
     assert len(PrinterState.from_report(report, model).nozzle_rack) == slots
+
+
+@pytest.mark.parametrize(
+    ("kind", "tool", "material", "flow"),
+    [
+        (
+            "HS00",
+            ToolType.NOZZLE,
+            NozzleMaterial.STAINLESS_STEEL,
+            NozzleFlow.STANDARD,
+        ),
+        ("HA00", ToolType.NOZZLE, NozzleMaterial.STAINLESS_STEEL, NozzleFlow.STANDARD),
+        ("HX05", ToolType.NOZZLE, NozzleMaterial.TUNGSTEN_CARBIDE, NozzleFlow.STANDARD),
+        ("HH01", ToolType.NOZZLE, NozzleMaterial.HARDENED_STEEL, NozzleFlow.HIGH),
+        ("HU01", ToolType.NOZZLE, NozzleMaterial.HARDENED_STEEL, NozzleFlow.TPU_HIGH),
+        (
+            "HS01-0.4",
+            ToolType.NOZZLE,
+            NozzleMaterial.HARDENED_STEEL,
+            NozzleFlow.STANDARD,
+        ),
+        ("HT01", ToolType.NOZZLE, NozzleMaterial.HARDENED_STEEL, NozzleFlow.TPU_285),
+        ("HB01", ToolType.NOZZLE, NozzleMaterial.HARDENED_STEEL, NozzleFlow.E3D_HIGH),
+        # What this flow is for is not known.
+        ("HZ01", ToolType.NOZZLE, NozzleMaterial.HARDENED_STEEL, None),
+        ("HS99", ToolType.NOZZLE, None, NozzleFlow.STANDARD),
+        ("stainless_steel", ToolType.NOZZLE, NozzleMaterial.STAINLESS_STEEL, None),
+        ("N/A", ToolType.NOZZLE, None, None),
+        ("CP00", ToolType.CUTTER, None, None),
+        ("CE00", ToolType.PEN, None, None),
+        ("LB00", None, None, None),
+        ("F000", None, None, None),
+        ("undefine", None, None, None),
+        (None, None, None, None),
+    ],
+)
+def test_type_of_a_nozzle(
+    kind: str | None,
+    tool: ToolType | None,
+    material: NozzleMaterial | None,
+    flow: NozzleFlow | None,
+) -> None:
+    """The type tells which tool it is, and what a nozzle is made of and for."""
+    nozzle = Nozzle(type=kind)
+
+    assert nozzle.tool is tool
+    assert nozzle.material is material
+    assert nozzle.flow is flow
 
 
 @pytest.mark.parametrize(
