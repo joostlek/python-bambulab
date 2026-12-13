@@ -42,6 +42,8 @@ class PrinterFeature(IntFlag):
     CHAMBER_TEMPERATURE = auto()
     CAMERA_IMAGES = auto()
     CAMERA_STREAM = auto()
+    DOOR_SENSOR = auto()
+    TOP_COVER_SENSOR = auto()
 
 
 class PrintState(StrEnum):
@@ -141,23 +143,31 @@ _MODEL_ALIASES: Final = {"X1-Carbon": PrinterModel.X1C}
 
 _FANS: Final = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
 _CHAMBER: Final = _FANS | PrinterFeature.CHAMBER_TEMPERATURE
+_CLOSED: Final = _CHAMBER | PrinterFeature.CAMERA_STREAM | PrinterFeature.DOOR_SENSOR
+_CLOSED_WITH_TOP_COVER: Final = _CLOSED | PrinterFeature.TOP_COVER_SENSOR
 
 _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
     PrinterModel.A1: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.A1_MINI: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.A2L: PrinterFeature.CAMERA_IMAGES,
-    PrinterModel.H2C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.H2D: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.H2D_PRO: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.H2S: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.H3C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.H2C: _CLOSED_WITH_TOP_COVER,
+    PrinterModel.H2D: _CLOSED_WITH_TOP_COVER,
+    PrinterModel.H2D_PRO: _CLOSED_WITH_TOP_COVER,
+    PrinterModel.H2S: _CLOSED_WITH_TOP_COVER,
+    PrinterModel.H3C: _CLOSED,
     PrinterModel.P1P: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P1S: _FANS | PrinterFeature.CAMERA_IMAGES,
-    PrinterModel.P2S: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.P3C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.X1C: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.X1E: _CHAMBER | PrinterFeature.CAMERA_STREAM,
-    PrinterModel.X2D: _CHAMBER | PrinterFeature.CAMERA_STREAM,
+    PrinterModel.P2S: _CLOSED,
+    PrinterModel.P3C: _CLOSED,
+    PrinterModel.X1C: _CLOSED,
+    PrinterModel.X1E: _CLOSED,
+    PrinterModel.X2D: _CLOSED,
+}
+
+# The first firmware of a printer that reports these.
+_FIRMWARE: Final[dict[PrinterModel, tuple[tuple[str, PrinterFeature], ...]]] = {
+    PrinterModel.X1C: (("01.07.00.00", PrinterFeature.DOOR_SENSOR),),
+    PrinterModel.X1E: (("01.01.02.00", PrinterFeature.DOOR_SENSOR),),
 }
 
 _AMS_SENSORS: Final = AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
@@ -280,6 +290,11 @@ _AMS_MODULES: Final = {
 _FUN_SIGNATURE_REQUIRED: Final = 0x20000000
 _HOME_FLAG_UPGRADE_KIT: Final = 0x04000000
 _FLAG3_AUTHORIZATION_CONTROL: Final = 0x10
+
+# The X1 tells that its door is open in other flags than later printers.
+_DOOR_IN_HOME_FLAG: Final = {PrinterModel.X1C, PrinterModel.X1E}
+_DOOR_OPEN: Final = 1 << 23
+_TOP_COVER_OPEN: Final = 1 << 24
 
 
 def _as_float(value: Any) -> float | None:
@@ -1068,6 +1083,26 @@ def _upgrade_kit_installed(
     return None if flags is None else bool(flags & _HOME_FLAG_UPGRADE_KIT)
 
 
+def _is_open(
+    report: dict[str, Any],
+    model: PrinterModel | None,
+    sensor: PrinterFeature,
+    flag: int,
+) -> bool | None:
+    """Return whether the door or the top cover is open."""
+    if model is None or sensor not in _FEATURES[model]:
+        return None
+    if model in _DOOR_IN_HOME_FLAG:
+        flags = _as_int(report.get("home_flag"))
+    else:
+        stat = report.get("stat")
+        try:
+            flags = int(stat, 16) if isinstance(stat, str) else None
+        except ValueError:
+            flags = None
+    return None if flags is None else bool(flags & flag)
+
+
 def _camera_stream_enabled(report: dict[str, Any]) -> bool | None:
     """Return whether the printer serves its video stream on the network."""
     ipcam = report.get("ipcam")
@@ -1113,6 +1148,9 @@ class PrinterState:
 
     `upgrade_kit_installed` tells whether a P1P has the kit that makes it a
     P1S, with its fans. It is None for other models.
+
+    `door_open` and `top_cover_open` are None for a printer without a sensor
+    for them.
     """
 
     print_state: PrintState | None = None
@@ -1146,6 +1184,8 @@ class PrinterState:
     timelapse_enabled: bool | None = None
     recording_enabled: bool | None = None
     available_firmware_version: str | None = None
+    door_open: bool | None = None
+    top_cover_open: bool | None = None
 
     @classmethod
     def from_report(
@@ -1205,14 +1245,24 @@ class PrinterState:
             timelapse_enabled=_camera_setting(report, "timelapse"),
             recording_enabled=_camera_setting(report, "ipcam_record"),
             available_firmware_version=_available_firmware_version(report),
+            door_open=_is_open(report, model, PrinterFeature.DOOR_SENSOR, _DOOR_OPEN),
+            top_cover_open=_is_open(
+                report, model, PrinterFeature.TOP_COVER_SENSOR, _TOP_COVER_OPEN
+            ),
         )
 
 
 def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
-    """Return what a printer has: from its model, and from the kit it reports."""
+    """Return what a printer has.
+
+    It comes from its model, its firmware and the kit it reports.
+    """
     if info.model is None:
         return PrinterFeature(0)
     features = _FEATURES[info.model]
+    for first, added in _FIRMWARE.get(info.model, ()):
+        if not _at_least(info.firmware_version, first):
+            features &= ~added
     if state.upgrade_kit_installed:
         features |= _FANS
     return features

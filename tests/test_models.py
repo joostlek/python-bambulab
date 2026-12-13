@@ -1314,6 +1314,12 @@ def test_features_of_every_model() -> None:
 
 
 FANS = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
+CLOSED = (
+    FANS
+    | PrinterFeature.CHAMBER_TEMPERATURE
+    | PrinterFeature.CAMERA_STREAM
+    | PrinterFeature.DOOR_SENSOR
+)
 
 
 @pytest.mark.parametrize(
@@ -1327,11 +1333,8 @@ FANS = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
             FANS | PrinterFeature.CAMERA_IMAGES,
         ),
         (PrinterModel.P1S, {}, FANS | PrinterFeature.CAMERA_IMAGES),
-        (
-            PrinterModel.H2D,
-            {},
-            FANS | PrinterFeature.CHAMBER_TEMPERATURE | PrinterFeature.CAMERA_STREAM,
-        ),
+        (PrinterModel.H2D, {}, CLOSED | PrinterFeature.TOP_COVER_SENSOR),
+        (PrinterModel.P2S, {}, CLOSED),
         (None, {"home_flag": 0x04000000}, PrinterFeature(0)),
     ],
 )
@@ -1342,6 +1345,68 @@ def test_features(
     state = PrinterState.from_report(report, model)
 
     assert printer_features(PrinterInfo(serial=SERIAL, model=model), state) == features
+
+
+@pytest.mark.parametrize(
+    ("model", "firmware_version", "has_sensor"),
+    [
+        (PrinterModel.X1C, "01.06.99.99", False),
+        (PrinterModel.X1C, "01.07.00.00", True),
+        (PrinterModel.X1C, "99.00.00.00", True),
+        (PrinterModel.X1C, None, True),
+        (PrinterModel.X1E, "01.01.01.00", False),
+        (PrinterModel.X1E, "01.01.02.00", True),
+        (PrinterModel.H2D, "01.00.00.00", True),
+    ],
+)
+def test_door_sensor_of_older_firmware(
+    model: PrinterModel,
+    firmware_version: str | None,
+    has_sensor: bool,  # noqa: FBT001
+) -> None:
+    """An X1 only tells about its door from some firmware on."""
+    info = PrinterInfo(serial=SERIAL, model=model, firmware_version=firmware_version)
+
+    assert (PrinterFeature.DOOR_SENSOR in printer_features(info, STATE)) is has_sensor
+
+
+@pytest.mark.parametrize(
+    ("model", "report", "door_open", "top_cover_open"),
+    [
+        (PrinterModel.H2D, {"stat": "46258008"}, False, False),
+        (PrinterModel.H2D, {"stat": "46A58008"}, True, False),
+        (PrinterModel.H2C, {"stat": "640258000"}, False, False),
+        (PrinterModel.H2C, {"stat": "641258000"}, False, True),
+        (PrinterModel.P2S, {"stat": "10002080F0"}, False, None),
+        (PrinterModel.P2S, {"stat": "1000A080F0"}, True, None),
+        (PrinterModel.X1C, {"home_flag": -1066934785}, False, None),
+        (PrinterModel.X1C, {"home_flag": -1058546177}, True, None),
+        # An X1 does not tell about its door where later printers do.
+        (
+            PrinterModel.X1C,
+            {"home_flag": -1066934785, "stat": "7A58000"},
+            False,
+            None,
+        ),
+        (PrinterModel.H2D, {}, None, None),
+        (PrinterModel.H2D, {"stat": ""}, None, None),
+        (PrinterModel.H2D, {"stat": 0x00800000}, None, None),
+        (PrinterModel.X1C, {}, None, None),
+        (PrinterModel.A1, {"home_flag": 0x00800000, "stat": "1800000"}, None, None),
+        (None, {"home_flag": 0x00800000, "stat": "1800000"}, None, None),
+    ],
+)
+def test_door_and_top_cover(
+    model: PrinterModel | None,
+    report: dict[str, Any],
+    door_open: bool | None,  # noqa: FBT001
+    top_cover_open: bool | None,  # noqa: FBT001
+) -> None:
+    """Only a printer with a sensor tells whether its door or top cover is open."""
+    state = PrinterState.from_report(report, model)
+
+    assert state.door_open is door_open
+    assert state.top_cover_open is top_cover_open
 
 
 @pytest.mark.parametrize(
