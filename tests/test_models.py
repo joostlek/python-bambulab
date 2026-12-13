@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -38,6 +38,9 @@ from aiobambulab import (
 from aiobambulab.models import ams_features, printer_features
 
 from .conftest import SERIAL, load_fixture
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 STATE = PrinterState()
 
@@ -462,6 +465,7 @@ AMS_REPORT: dict[str, Any] = {
                         "tray_info_idx": "GFA00",
                         "cols": ["f95959ff", "00FF0080"],
                         "tray_weight": "1000",
+                        "tag_uid": "A1B2C3D400000100",
                         "remain": 80,
                         "nozzle_temp_min": "190",
                         "nozzle_temp_max": "240",
@@ -547,6 +551,58 @@ def test_ams() -> None:
             state=TrayState.READY,
         ),
     )
+
+
+# The trays of an AMS that only holds a spool in its first tray, of which the
+# printer knows nothing, and reports a filament for its second tray.
+TOLD_TRAYS = (AmsTray(id=0, filament=Filament(), state=TrayState.READY), AmsTray(id=1))
+GUESSED_TRAYS = (
+    AmsTray(id=0),
+    AmsTray(id=1, filament=Filament(type="PLA"), state=TrayState.READY),
+)
+
+
+@pytest.mark.parametrize(
+    ("unit", "spools", "trays"),
+    [
+        pytest.param({"id": "1", "info": "1001"}, "10", TOLD_TRAYS, id="ams"),
+        pytest.param({"id": "1", "info": "1002"}, "10", TOLD_TRAYS, id="ams_lite"),
+        pytest.param({"id": "1", "info": "1003"}, "10", TOLD_TRAYS, id="ams_2_pro"),
+        pytest.param({"id": "129", "info": "2004"}, "20000", TOLD_TRAYS, id="ams_ht"),
+        pytest.param(
+            {"id": "16", "info": "1005"}, "1000000", TOLD_TRAYS, id="ams_lite_at_24"
+        ),
+        pytest.param({"id": "32", "info": "6"}, "10000000", TOLD_TRAYS, id="ams_3h"),
+        pytest.param({"id": "36", "info": "7"}, "2000000000", TOLD_TRAYS, id="ams_3p"),
+        pytest.param({"id": "1"}, "10", TOLD_TRAYS, id="four_trays_without_a_kind"),
+        pytest.param(
+            {"id": "128"}, "10000", GUESSED_TRAYS, id="one_tray_without_a_kind"
+        ),
+        pytest.param(
+            {"id": "1", "info": "1009"}, "10", GUESSED_TRAYS, id="unknown_kind"
+        ),
+        pytest.param({"id": "1", "info": "1001"}, "broken", GUESSED_TRAYS, id="broken"),
+        pytest.param({"id": "1", "info": "1001"}, 16, GUESSED_TRAYS, id="not_text"),
+        pytest.param({"id": "1", "info": "1001"}, None, GUESSED_TRAYS, id="not_told"),
+    ],
+)
+def test_trays_that_hold_a_spool(
+    unit: dict[str, Any], spools: Any, trays: tuple[AmsTray, ...]
+) -> None:
+    """The printer tells which trays hold a spool, whatever it knows of the spool.
+
+    Without that, a tray holds a spool when the printer reports a filament for it.
+    """
+    report = {
+        "ams": {
+            "ams": [{**unit, "tray": [{"id": "0"}, {"id": "1", "tray_type": "PLA"}]}],
+            "tray_exist_bits": spools,
+        }
+    }
+
+    (ams,) = PrinterState.from_report(report).ams
+
+    assert ams.trays == trays
 
 
 @pytest.mark.parametrize(
@@ -1240,22 +1296,43 @@ def test_info_of_the_ams_units() -> None:
     ("tray", "remaining"),
     [
         ({"remain": 0}, None),
-        ({"remain": 0, "tag_uid": "0000000000000000", "tray_uuid": "00"}, None),
+        # A spool without a tag in an AMS Lite.
+        ({"remain": 100, "tag_uid": "0000000000000000", "tray_uuid": "00"}, None),
         ({"remain": 40, "tag_uid": "A1B2C3D400000100"}, 40),
         ({"remain": 40, "tray_uuid": "00000000000000000000000000000001"}, 40),
+        ({"remain": 101, "tag_uid": "A1B2C3D400000100"}, None),
     ],
 )
-@pytest.mark.parametrize("key", ["vt_tray", "vir_slot"])
-def test_remaining_of_an_external_spool(
-    key: str, tray: dict[str, Any], remaining: int | None
+@pytest.mark.parametrize(
+    ("report", "filament"),
+    [
+        pytest.param(
+            lambda spool: {"ams": {"ams": [{"id": "0", "tray": [spool]}]}},
+            lambda state: state.ams[0].trays[0].filament,
+            id="ams",
+        ),
+        pytest.param(
+            lambda spool: {"vt_tray": spool},
+            lambda state: state.external_spools[0].filament,
+            id="vt_tray",
+        ),
+        pytest.param(
+            lambda spool: {"vir_slot": [spool]},
+            lambda state: state.external_spools[0].filament,
+            id="vir_slot",
+        ),
+    ],
+)
+def test_remaining_of_a_spool(
+    report: Callable[[dict[str, Any]], dict[str, Any]],
+    filament: Callable[[PrinterState], Filament | None],
+    tray: dict[str, Any],
+    remaining: int | None,
 ) -> None:
-    """Only a tag tells what remains of an external spool."""
-    spool = {"id": "255", "tray_type": "PLA", **tray}
-    state = PrinterState.from_report({key: spool if key == "vt_tray" else [spool]})
+    """Only a tag tells what remains of a spool."""
+    state = PrinterState.from_report(report({"id": "255", "tray_type": "PLA", **tray}))
 
-    assert state.external_spools[0].filament == Filament(
-        type="PLA", remaining=remaining
-    )
+    assert filament(state) == Filament(type="PLA", remaining=remaining)
 
 
 @pytest.mark.parametrize(
