@@ -933,7 +933,10 @@ def _nozzle_rack(
 ) -> tuple[RackSlot, ...]:
     """Return the slots of the nozzle rack, or nothing without a rack."""
     device = report.get("device")
-    has_rack = isinstance(device, dict) and isinstance(device.get("holder"), dict)
+    # A printer that changes tools always has its rack.
+    has_rack = model in _TOOLS or (
+        isinstance(device, dict) and isinstance(device.get("holder"), dict)
+    )
     last = max(nozzles, default=0)
     if not has_rack and last < _FIRST_RACK_SLOT:
         return ()
@@ -977,12 +980,12 @@ def _tool_spools(report: dict[str, Any]) -> dict[int, Filament]:
 
 
 def _trays_fed_by_spool(report: dict[str, Any]) -> set[int]:
-    """Return the trays of the tools that have the filament of their external spool."""
-    sources = (
-        _as_int(entry.get("snow"))
-        for part in ("extruder", "nozzle")
-        for entry in _entries(_device(report, part).get("info"))
-    )
+    """Return the trays of the tools that have the filament of their external spool.
+
+    Each tool tells where its own filament comes from. The extruder keeps
+    reporting the source of the last tool.
+    """
+    sources = (_as_int(tool.get("snow")) for tool in _nozzle_entries(report).values())
     return {
         tray_id
         for source in sources
