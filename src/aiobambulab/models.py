@@ -1149,8 +1149,9 @@ class PrinterState:
     `upgrade_kit_installed` tells whether a P1P has the kit that makes it a
     P1S, with its fans. It is None for other models.
 
-    `door_open` and `top_cover_open` are None for a printer without a sensor
-    for them.
+    `door_open` and `top_cover_open` are None for a model without a sensor for
+    them. Older firmware of an X1 reports a closed door whatever it is, so
+    only read it from a printer with `PrinterFeature.DOOR_SENSOR`.
     """
 
     print_state: PrintState | None = None
