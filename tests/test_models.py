@@ -1485,7 +1485,10 @@ def test_info_of_a_built_in_ams(
 
 
 def _tool_changer_report(
-    snow: int, *spools: dict[str, Any], parked: bool = False
+    snow: int,
+    *spools: dict[str, Any],
+    parked: bool = False,
+    extruder_snow: int = 0x2000,
 ) -> dict[str, Any]:
     """Return the report of an H3C with PLA in the first tray of its AMS."""
     tool = {"id": 16 if parked else 0, "addr_id": 0, "type": "HS01", "snow": snow}
@@ -1508,7 +1511,7 @@ def _tool_changer_report(
             ]
         },
         "device": {
-            "extruder": {"info": [{"id": 0, "snow": 0x2000}], "state": 1},
+            "extruder": {"info": [{"id": 0, "snow": extruder_snow}], "state": 1},
             "nozzle": {"info": [tool]},
         },
         "nozzle_diameter": "0.4",
@@ -1518,6 +1521,37 @@ def _tool_changer_report(
             *spools,
         ],
     }
+
+
+def test_tool_fed_from_another_source_than_the_last_one() -> None:
+    """Each tool tells where its filament comes from, the extruder may be behind."""
+    report = _tool_changer_report(
+        0x2000, {"id": "255", "tray_type": "TPU"}, extruder_snow=0xFF00
+    )
+
+    state = PrinterState.from_report(report, PrinterModel.H3C)
+
+    assert state.ams[0].trays[0].filament == Filament(type="PLA")
+
+
+@pytest.mark.parametrize(
+    ("model", "states"),
+    [
+        (PrinterModel.H3C, ["mounted"] + ["empty"] * 8),
+        (PrinterModel.P3C, ["mounted"] + ["empty"] * 6),
+        (PrinterModel.H2C, []),
+        (None, []),
+    ],
+)
+def test_nozzle_rack_that_is_not_reported(
+    model: PrinterModel | None, states: list[str]
+) -> None:
+    """A printer that changes tools has its rack, also when it does not report it."""
+    report = {"device": {"nozzle": {"info": [{"id": 0, "addr_id": 0}]}}}
+
+    rack = PrinterState.from_report(report, model).nozzle_rack
+
+    assert [slot.state for slot in rack] == states
 
 
 @pytest.mark.parametrize(
