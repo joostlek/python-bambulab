@@ -581,6 +581,7 @@ GUESSED_TRAYS = (
         pytest.param(
             {"id": "1", "info": "1009"}, "10", GUESSED_TRAYS, id="unknown_kind"
         ),
+        pytest.param({"id": "-1"}, "10", GUESSED_TRAYS, id="unit_before_the_first"),
         pytest.param({"id": "1", "info": "1001"}, "broken", GUESSED_TRAYS, id="broken"),
         pytest.param({"id": "1", "info": "1001"}, 16, GUESSED_TRAYS, id="not_text"),
         pytest.param({"id": "1", "info": "1001"}, None, GUESSED_TRAYS, id="not_told"),
@@ -603,6 +604,22 @@ def test_trays_that_hold_a_spool(
     (ams,) = PrinterState.from_report(report).ams
 
     assert ams.trays == trays
+
+
+def test_tray_before_the_first_one() -> None:
+    """A tray with an id that no flag is for holds what the printer reports for it."""
+    report = {
+        "ams": {
+            "ams": [{"id": "0", "tray": [{"id": "-1", "tray_type": "PLA"}]}],
+            "tray_exist_bits": "0",
+        }
+    }
+
+    (ams,) = PrinterState.from_report(report).ams
+
+    assert ams.trays == (
+        AmsTray(id=-1, filament=Filament(type="PLA"), state=TrayState.READY),
+    )
 
 
 @pytest.mark.parametrize(

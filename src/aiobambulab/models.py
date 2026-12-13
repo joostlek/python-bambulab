@@ -1119,7 +1119,9 @@ def _held_spools(report: dict[str, Any], ams_id: int, info: int | None) -> int |
     ams = report.get("ams")
     flags = _as_flags(ams.get("tray_exist_bits")) if isinstance(ams, dict) else None
     first = _first_spool_flag(ams_id, info)
-    return None if flags is None or first is None else flags >> first
+    if flags is None or first is None or first < 0:
+        return None
+    return flags >> first
 
 
 def _tray_filaments(
@@ -1134,7 +1136,7 @@ def _tray_filaments(
         if (tray_id := _as_int(tray.get("id"))) is None:
             continue
         filament = _filament(tray)
-        if held is not None:
+        if held is not None and tray_id >= 0:
             filament = (filament or Filament()) if held >> tray_id & 1 else None
         filaments[tray_id] = filament
     return filaments
