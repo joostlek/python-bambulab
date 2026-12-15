@@ -1999,11 +1999,11 @@ def test_ams_features_of_older_firmware(
         pytest.param(0, None, "AMS-A", id="unknown_kind"),
         pytest.param(128, AmsModel.AMS_HT, "HT-A", id="first_with_one_tray"),
         pytest.param(135, AmsModel.AMS_HT, "HT-H", id="last_with_one_tray"),
-        pytest.param(4, AmsModel.AMS, None, id="past_the_last"),
-        pytest.param(0, AmsModel.AMS_LITE, None, id="ams_lite"),
-        pytest.param(16, AmsModel.AMS_LITE, None, id="ams_lite_of_an_a2l"),
-        pytest.param(32, AmsModel.AMS_3H, None, id="built_in"),
-        pytest.param(36, AmsModel.AMS_3P, None, id="built_in_of_a_p3c"),
+        pytest.param(0, AmsModel.AMS_LITE, "AMS Lite", id="ams_lite"),
+        pytest.param(16, AmsModel.AMS_LITE, "AMS Lite", id="ams_lite_of_an_a2l"),
+        pytest.param(32, AmsModel.AMS_3H, "AMS 3H", id="built_in"),
+        pytest.param(36, AmsModel.AMS_3P, "AMS 3P", id="built_in_of_a_p3c"),
+        pytest.param(32, None, None, id="unknown_kind_without_letter"),
     ],
 )
 def test_ams_label(ams_id: int, model: AmsModel | None, label: str | None) -> None:

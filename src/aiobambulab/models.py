@@ -423,13 +423,12 @@ def _model_from_hardware(
 
 def _ams_label(ams_id: int, model: AmsModel | None) -> str | None:
     """Return the name that the apps of Bambu Lab show for an AMS, if any."""
-    if model is AmsModel.AMS_LITE:
-        return None
-    if _FIRST_SINGLE_TRAY_AMS <= ams_id <= _LAST_SINGLE_TRAY_AMS:
-        return f"HT-{ascii_uppercase[ams_id - _FIRST_SINGLE_TRAY_AMS]}"
-    if 0 <= ams_id < _MAX_AMS_WITH_FOUR_TRAYS:
-        return f"AMS-{ascii_uppercase[ams_id]}"
-    return None
+    if model is not AmsModel.AMS_LITE:
+        if _FIRST_SINGLE_TRAY_AMS <= ams_id <= _LAST_SINGLE_TRAY_AMS:
+            return f"HT-{ascii_uppercase[ams_id - _FIRST_SINGLE_TRAY_AMS]}"
+        if 0 <= ams_id < _MAX_AMS_WITH_FOUR_TRAYS:
+            return f"AMS-{ascii_uppercase[ams_id]}"
+    return model.value if model else None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -451,7 +450,7 @@ class AmsInfo:
 
         That is `AMS-A` for the first unit and `HT-A` for the first one with
         one tray. An AMS that a printer can only have one of, like an AMS
-        Lite or one that is built in, has none.
+        Lite or one that is built in, goes by the name of its kind.
         """
         return _ams_label(self.id, self.model)
 
@@ -622,7 +621,7 @@ class Ams:
 
         That is `AMS-A` for the first unit and `HT-A` for the first one with
         one tray. An AMS that a printer can only have one of, like an AMS
-        Lite or one that is built in, has none.
+        Lite or one that is built in, goes by the name of its kind.
         """
         return _ams_label(self.id, self.model)
 
