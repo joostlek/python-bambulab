@@ -107,6 +107,7 @@ asyncio.run(main())
 - `timelapse_enabled` and `recording_enabled`: what the camera does during a print job.
 - `sd_card_present`.
 - `upgrade_kit_installed`: whether a P1P has the kit that makes it a P1S. None for other models.
+- `door_open` and `top_cover_open`: None for a printer without a sensor for them, and with firmware that does not report it.
 - `available_firmware_version`: the version the printer can update to, if there is one.
 
 The texts that go with the codes of errors are not part of this library. Bambu Lab publishes them.
@@ -133,8 +134,9 @@ for unit in client.state.ams:
 - `AUXILIARY_FAN` and `CHAMBER_FAN`: the fans `set_fan_speed` controls next to the part cooling fan.
 - `CHAMBER_TEMPERATURE`: a sensor for `state.chamber_temperature`.
 - `CAMERA_IMAGES` or `CAMERA_STREAM`: how to reach the camera. See [Camera](#camera).
+- `DOOR_SENSOR` and `TOP_COVER_SENSOR`: sensors for `state.door_open` and `state.top_cover_open`.
 
-They come from the model. A P1P only has the fans with the kit that makes it a P1S.
+They come from the model. A P1P only has the fans with the kit that makes it a P1S, and an X1 only tells about its door with recent firmware.
 
 `client.ams_features(ams_id)` is an `AmsFeature`:
 
