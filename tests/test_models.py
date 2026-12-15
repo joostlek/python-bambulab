@@ -1796,6 +1796,8 @@ CLOSED = (
         (PrinterModel.P1S, {}, FANS | PrinterFeature.CAMERA_IMAGES),
         (PrinterModel.H2D, {}, CLOSED | PrinterFeature.TOP_COVER_SENSOR),
         (PrinterModel.P2S, {}, CLOSED),
+        (PrinterModel.H3C, {}, CLOSED | PrinterFeature.TOOL_CHANGER),
+        (PrinterModel.P3C, {}, CLOSED | PrinterFeature.TOOL_CHANGER),
         (None, {"home_flag": 0x04000000}, PrinterFeature(0)),
     ],
 )

@@ -44,6 +44,7 @@ class PrinterFeature(IntFlag):
     CAMERA_STREAM = auto()
     DOOR_SENSOR = auto()
     TOP_COVER_SENSOR = auto()
+    TOOL_CHANGER = auto()
 
 
 class PrintState(StrEnum):
@@ -180,11 +181,15 @@ _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
     PrinterModel.H2D: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
     PrinterModel.H2D_PRO: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
     PrinterModel.H2S: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
-    PrinterModel.H3C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.H3C: (
+        _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR | PrinterFeature.TOOL_CHANGER
+    ),
     PrinterModel.P1P: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P1S: _FANS | PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P2S: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
-    PrinterModel.P3C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.P3C: (
+        _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR | PrinterFeature.TOOL_CHANGER
+    ),
     PrinterModel.X1C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
     PrinterModel.X1E: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
     PrinterModel.X2D: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,

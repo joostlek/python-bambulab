@@ -135,6 +135,7 @@ for unit in client.state.ams:
 - `CHAMBER_TEMPERATURE`: a sensor for `state.chamber_temperature`.
 - `CAMERA_IMAGES` or `CAMERA_STREAM`: how to reach the camera. See [Camera](#camera).
 - `DOOR_SENSOR` and `TOP_COVER_SENSOR`: sensors for `state.door_open` and `state.top_cover_open`.
+- `TOOL_CHANGER`: the printer changes whole tools, not only nozzles, so `state.nozzle_rack` has its tools.
 
 They come from the model. A P1P only has the fans with the kit that makes it a P1S, and an X1 only tells about its door with recent firmware.
 
