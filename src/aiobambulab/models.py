@@ -421,12 +421,14 @@ def _model_from_hardware(
     }.get((hardware_version, project_name))
 
 
-def _ams_label(ams_id: int) -> str | None:
-    """Return the letter that a printer shows for an AMS, if it shows one."""
+def _ams_label(ams_id: int, model: AmsModel | None) -> str | None:
+    """Return the name that the apps of Bambu Lab show for an AMS, if any."""
+    if model is AmsModel.AMS_LITE:
+        return None
     if _FIRST_SINGLE_TRAY_AMS <= ams_id <= _LAST_SINGLE_TRAY_AMS:
-        return ascii_uppercase[ams_id - _FIRST_SINGLE_TRAY_AMS]
+        return f"HT-{ascii_uppercase[ams_id - _FIRST_SINGLE_TRAY_AMS]}"
     if 0 <= ams_id < _MAX_AMS_WITH_FOUR_TRAYS:
-        return ascii_uppercase[ams_id]
+        return f"AMS-{ascii_uppercase[ams_id]}"
     return None
 
 
@@ -445,13 +447,13 @@ class AmsInfo:
 
     @property
     def label(self) -> str | None:
-        """Return the letter that the printer shows for the unit.
+        """Return the name that the apps of Bambu Lab show for the unit.
 
-        The units with one tray have letters of their own, so the first of
-        them is `A` too. An AMS that a printer can only have one of, like one
-        that is built in, has no letter.
+        That is `AMS-A` for the first unit and `HT-A` for the first one with
+        one tray. An AMS that a printer can only have one of, like an AMS
+        Lite or one that is built in, has none.
         """
-        return _ams_label(self.id)
+        return _ams_label(self.id, self.model)
 
 
 def _ams_module_id(module: dict[str, Any], model: AmsModel, number: str) -> int | None:
@@ -616,13 +618,13 @@ class Ams:
 
     @property
     def label(self) -> str | None:
-        """Return the letter that the printer shows for the unit.
+        """Return the name that the apps of Bambu Lab show for the unit.
 
-        The units with one tray have letters of their own, so the first of
-        them is `A` too. An AMS that a printer can only have one of, like one
-        that is built in, has no letter.
+        That is `AMS-A` for the first unit and `HT-A` for the first one with
+        one tray. An AMS that a printer can only have one of, like an AMS
+        Lite or one that is built in, has none.
         """
-        return _ams_label(self.id)
+        return _ams_label(self.id, self.model)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

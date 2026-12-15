@@ -1992,19 +1992,21 @@ def test_ams_features_of_older_firmware(
 
 
 @pytest.mark.parametrize(
-    ("ams_id", "label"),
+    ("ams_id", "model", "label"),
     [
-        pytest.param(0, "A", id="first"),
-        pytest.param(3, "D", id="fourth"),
-        pytest.param(128, "A", id="first_with_one_tray"),
-        pytest.param(135, "H", id="last_with_one_tray"),
-        pytest.param(4, None, id="past_the_last"),
-        pytest.param(16, None, id="ams_lite_of_an_a2l"),
-        pytest.param(32, None, id="built_in"),
-        pytest.param(36, None, id="built_in_of_a_p3c"),
+        pytest.param(0, AmsModel.AMS, "AMS-A", id="first"),
+        pytest.param(3, AmsModel.AMS_2_PRO, "AMS-D", id="fourth"),
+        pytest.param(0, None, "AMS-A", id="unknown_kind"),
+        pytest.param(128, AmsModel.AMS_HT, "HT-A", id="first_with_one_tray"),
+        pytest.param(135, AmsModel.AMS_HT, "HT-H", id="last_with_one_tray"),
+        pytest.param(4, AmsModel.AMS, None, id="past_the_last"),
+        pytest.param(0, AmsModel.AMS_LITE, None, id="ams_lite"),
+        pytest.param(16, AmsModel.AMS_LITE, None, id="ams_lite_of_an_a2l"),
+        pytest.param(32, AmsModel.AMS_3H, None, id="built_in"),
+        pytest.param(36, AmsModel.AMS_3P, None, id="built_in_of_a_p3c"),
     ],
 )
-def test_ams_label(ams_id: int, label: str | None) -> None:
-    """Test the letter that a printer shows for an AMS."""
-    assert Ams(id=ams_id).label == label
-    assert AmsInfo(id=ams_id).label == label
+def test_ams_label(ams_id: int, model: AmsModel | None, label: str | None) -> None:
+    """Test the name that the apps of Bambu Lab show for an AMS."""
+    assert Ams(id=ams_id, model=model).label == label
+    assert AmsInfo(id=ams_id, model=model).label == label
