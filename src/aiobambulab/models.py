@@ -136,6 +136,32 @@ class RackSlotState(StrEnum):
     EMPTY = "empty"
 
 
+class ToolType(StrEnum):
+    """What the part on an extruder, or in a slot of the rack, is made to do."""
+
+    NOZZLE = "nozzle"
+    CUTTER = "cutter"
+    PEN = "pen"
+
+
+class NozzleMaterial(StrEnum):
+    """What a nozzle is made of."""
+
+    STAINLESS_STEEL = "stainless_steel"
+    HARDENED_STEEL = "hardened_steel"
+    TUNGSTEN_CARBIDE = "tungsten_carbide"
+
+
+class NozzleFlow(StrEnum):
+    """How much filament a nozzle is made to let through."""
+
+    STANDARD = "standard"
+    HIGH = "high"
+    TPU_HIGH = "tpu_high"
+    TPU_285 = "tpu_285"
+    E3D_HIGH = "e3d_high"
+
+
 _PRODUCT_NAME_PREFIX: Final = "Bambu Lab "
 
 # Product names that differ from the name of the model.
@@ -269,6 +295,26 @@ _RACK_SLOTS: Final = 6
 _TOOLS: Final = {PrinterModel.H3C: 9, PrinterModel.P3C: 7}
 _LAST_TOOL_SLOT: Final = _FIRST_RACK_SLOT + max(_TOOLS.values())
 
+# A printer reports the type of a nozzle as a code like `HS01`: the letter of a
+# nozzle, its flow, and two digits for its material.
+_NOZZLE_CODE_LENGTH: Final = 4
+_NOZZLE_FLOWS: Final = {
+    "S": NozzleFlow.STANDARD,
+    "A": NozzleFlow.STANDARD,
+    "X": NozzleFlow.STANDARD,
+    "H": NozzleFlow.HIGH,
+    "E": NozzleFlow.HIGH,
+    "U": NozzleFlow.TPU_HIGH,
+    "T": NozzleFlow.TPU_285,
+    "B": NozzleFlow.E3D_HIGH,
+}
+_NOZZLE_MATERIALS: Final = {
+    "00": NozzleMaterial.STAINLESS_STEEL,
+    "01": NozzleMaterial.HARDENED_STEEL,
+    "05": NozzleMaterial.TUNGSTEN_CARBIDE,
+}
+_UNKNOWN_NOZZLE: Final = "N/A"
+
 # What the second to last digit of what a zone of an AMS reports about itself
 # is while the zone dries: it checks, or it heats.
 _DRYING: Final = {1, 2}
@@ -283,6 +329,15 @@ _AMS_MODELS: Final = {
     6: AmsModel.AMS_3H,
     7: AmsModel.AMS_3P,
 }
+
+# Where the trays of an AMS start in the flags of the trays that hold a spool.
+# Those of a unit with four trays follow those of the unit before it, and each
+# AMS HT has one flag.
+_AMS_WITH_FOUR_TRAYS: Final = {1, 2, 3}
+_MAX_AMS_WITH_FOUR_TRAYS: Final = 4
+_AMS_HT: Final = 4
+_FIRST_SPOOL_FLAG_OF_AMS_HT: Final = 16
+_FIRST_SPOOL_FLAG: Final = {5: 24, 6: 28, 7: 37}
 
 # The kind of an AMS, as the start of the name of its module.
 _AMS_MODULES: Final = {
@@ -500,6 +555,8 @@ class Filament:
 class AmsTray:
     """A tray of an AMS. The filament is None when the tray is empty.
 
+    The filament of a spool that the printer knows nothing of has no type.
+
     The tray is active when the extruder that prints takes its filament from it.
     The extruder is the one the filament of the tray is loaded in, if any.
 
@@ -575,13 +632,51 @@ class Nozzle:
     """A nozzle: the part that can be taken off an extruder.
 
     Only a nozzle that the printer can tell apart has a serial number, and a
-    time that it printed for.
+    time that it printed for. The type is the one the printer reports, which
+    tells the tool, the material and the flow.
+
+    A printer reports any other tool that goes in the place of a nozzle as one,
+    without a material and a flow.
     """
 
     diameter: float | None = None
     type: str | None = None
     serial: str | None = None
     print_time: timedelta | None = None
+
+    @property
+    def _code(self) -> str | None:
+        """Return the type if it is a code, and not the name of a material."""
+        kind = self.type
+        if kind is None or len(kind) < _NOZZLE_CODE_LENGTH or not kind[0].isupper():
+            return None
+        return kind
+
+    @property
+    def tool(self) -> ToolType | None:
+        """Return what the part is made to do, or None if that is not known."""
+        if self.material is not None or self.type == _UNKNOWN_NOZZLE:
+            return ToolType.NOZZLE
+        if (code := self._code) is None:
+            return None
+        if code[0] == "C":
+            return ToolType.PEN if code[1] == "E" else ToolType.CUTTER
+        return ToolType.NOZZLE if code[0] == "H" else None
+
+    @property
+    def material(self) -> NozzleMaterial | None:
+        """Return what the nozzle is made of."""
+        if (code := self._code) is not None:
+            return _NOZZLE_MATERIALS.get(code[2:4]) if code[0] == "H" else None
+        # Printers with older firmware report the name of the material.
+        return next((item for item in NozzleMaterial if item == self.type), None)
+
+    @property
+    def flow(self) -> NozzleFlow | None:
+        """Return how much filament the nozzle is made to let through."""
+        if (code := self._code) is None or code[0] != "H":
+            return None
+        return _NOZZLE_FLOWS.get(code[1])
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -683,7 +778,11 @@ def _filament(tray: dict[str, Any]) -> Filament | None:
     if kind is None and _as_text(tray.get("tray_info_idx")) is None:
         # An empty tray only has an id.
         return None
-    remaining = _as_int(tray.get("remain"))
+    # Without a tag of Bambu Lab, the printer does not know what remains, and
+    # reports a number all the same.
+    tags = (_as_text(tray.get(key)) for key in ("tag_uid", "tray_uuid"))
+    tagged = any(tag and tag.strip("0") for tag in tags)
+    remaining = _as_int(tray.get("remain")) if tagged else None
     color = _color(tray.get("tray_color"))
     return Filament(
         type=kind,
@@ -986,13 +1085,61 @@ def _nozzle_rack(
     return tuple(slots)
 
 
-def _ams_flags(unit: dict[str, Any]) -> int | None:
-    """Return what an AMS reports about itself, which is a number as text."""
-    info = unit.get("info")
+def _as_flags(value: Any) -> int | None:
+    """Return the flags a printer reports as a number in text."""
     try:
-        return int(info, 16) if isinstance(info, str) else None
+        return int(value, 16) if isinstance(value, str) else None
     except ValueError:
         return None
+
+
+def _ams_flags(unit: dict[str, Any]) -> int | None:
+    """Return what an AMS reports about itself."""
+    return _as_flags(unit.get("info"))
+
+
+def _first_spool_flag(ams_id: int, info: int | None) -> int | None:
+    """Return where the trays of an AMS start in the flags of the trays with a spool."""
+    if info is None:
+        # Only a unit with four trays comes without its kind.
+        return ams_id * _TRAYS_PER_AMS if ams_id < _MAX_AMS_WITH_FOUR_TRAYS else None
+    kind = info & 0xF
+    if kind in _AMS_WITH_FOUR_TRAYS:
+        return ams_id * _TRAYS_PER_AMS
+    if kind == _AMS_HT:
+        return _FIRST_SPOOL_FLAG_OF_AMS_HT + ams_id - _FIRST_SINGLE_TRAY_AMS
+    return _FIRST_SPOOL_FLAG.get(kind)
+
+
+def _held_spools(report: dict[str, Any], ams_id: int, info: int | None) -> int | None:
+    """Return the trays of an AMS that hold a spool, as one flag for each.
+
+    None for a printer that does not tell, and for a unit of an unknown kind.
+    """
+    ams = report.get("ams")
+    flags = _as_flags(ams.get("tray_exist_bits")) if isinstance(ams, dict) else None
+    first = _first_spool_flag(ams_id, info)
+    if flags is None or first is None or first < 0:
+        return None
+    return flags >> first
+
+
+def _tray_filaments(
+    unit: dict[str, Any], held: int | None
+) -> dict[int, Filament | None]:
+    """Return the filament of each tray of an AMS, None for a tray without a spool.
+
+    The filament of a spool that the printer knows nothing of has no type.
+    """
+    filaments = {}
+    for tray in _entries(unit.get("tray")):
+        if (tray_id := _as_int(tray.get("id"))) is None:
+            continue
+        filament = _filament(tray)
+        if held is not None and tray_id >= 0:
+            filament = (filament or Filament()) if held >> tray_id & 1 else None
+        filaments[tray_id] = filament
+    return filaments
 
 
 def _tool_spools(report: dict[str, Any]) -> dict[int, Filament]:
@@ -1001,7 +1148,7 @@ def _tool_spools(report: dict[str, Any]) -> dict[int, Filament]:
         tray_id: filament
         for slot in _entries(report.get("vir_slot"))
         if (tray_id := _tool_spool_tray(_as_int(slot.get("id")))) is not None
-        and (filament := _external_filament(slot)) is not None
+        and (filament := _filament(slot)) is not None
     }
 
 
@@ -1022,18 +1169,17 @@ def _trays_fed_by_spool(report: dict[str, Any]) -> set[int]:
 
 
 def _ams_filaments(
-    report: dict[str, Any], unit: dict[str, Any], model: AmsModel | None
+    report: dict[str, Any],
+    unit: dict[str, Any],
+    model: AmsModel | None,
+    held: int | None,
 ) -> dict[int, Filament | None]:
     """Return the filament of each tray of an AMS.
 
     A tray of a built-in AMS has the filament of the external spool of its tool
     when it is empty itself, or when the tool is fed from that spool.
     """
-    filaments = {
-        tray_id: _filament(tray)
-        for tray in _entries(unit.get("tray"))
-        if (tray_id := _as_int(tray.get("id"))) is not None
-    }
+    filaments = _tray_filaments(unit, held)
     if model not in _BUILT_IN_AMS:
         return filaments
     spools = _tool_spools(report)
@@ -1116,7 +1262,9 @@ def _ams(
         # Those of a unit of an unknown kind are kept.
         features = ~AmsFeature(0) if model is None else _AMS_FEATURES[model]
         humidity = AmsFeature.HUMIDITY in features
-        filaments = _ams_filaments(report, unit, model)
+        filaments = _ams_filaments(
+            report, unit, model, _held_spools(report, ams_id, info)
+        )
         result.append(
             Ams(
                 id=ams_id,
@@ -1149,16 +1297,6 @@ def _ams(
     return tuple(result)
 
 
-def _external_filament(tray: dict[str, Any]) -> Filament | None:
-    """Return the filament of an external spool, or None if there is none."""
-    filament = _filament(tray)
-    tags = (_as_text(tray.get(key)) for key in ("tag_uid", "tray_uuid"))
-    if filament is None or any(tag and tag.strip("0") for tag in tags):
-        return filament
-    # Without a tag, the printer reports that nothing remains.
-    return replace(filament, remaining=None)
-
-
 def _external_spools(
     report: dict[str, Any],
     active: FilamentSource | None,
@@ -1167,13 +1305,13 @@ def _external_spools(
 ) -> tuple[ExternalSpool, ...]:
     """Return the external spools of the printer, the right one first."""
     filaments = {
-        _EXTERNAL_SPOOLS[spool_id]: _external_filament(slot)
+        _EXTERNAL_SPOOLS[spool_id]: _filament(slot)
         for slot in _entries(report.get("vir_slot"))
         if (spool_id := _as_int(slot.get("id"))) in _EXTERNAL_SPOOLS
     }
     if not filaments and isinstance(tray := report.get("vt_tray"), dict):
         # Older firmware only knows of one external spool.
-        filaments[ExtruderPosition.RIGHT] = _external_filament(tray)
+        filaments[ExtruderPosition.RIGHT] = _filament(tray)
     if extruders < 2 and len(filaments) == 1:
         # Whatever its id, the spool of a printer with one extruder is of that one.
         filaments = {ExtruderPosition.RIGHT: next(iter(filaments.values()))}
