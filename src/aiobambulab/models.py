@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from enum import IntFlag, StrEnum, auto
 import math
+from string import ascii_uppercase
 from typing import Any, Final, Self
 
 from .stages import STAGES, PrintStage
@@ -425,6 +426,16 @@ def _model_from_hardware(
     }.get((hardware_version, project_name))
 
 
+def _ams_label(ams_id: int, model: AmsModel | None) -> str | None:
+    """Return the name that the apps of Bambu Lab show for an AMS, if any."""
+    if model is not AmsModel.AMS_LITE:
+        if _FIRST_SINGLE_TRAY_AMS <= ams_id <= _LAST_SINGLE_TRAY_AMS:
+            return f"HT-{ascii_uppercase[ams_id - _FIRST_SINGLE_TRAY_AMS]}"
+        if 0 <= ams_id < _MAX_AMS_WITH_FOUR_TRAYS:
+            return f"AMS-{ascii_uppercase[ams_id]}"
+    return model.value if model else None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AmsInfo:
     """What an AMS is: its kind, its serial number and its versions.
@@ -437,6 +448,16 @@ class AmsInfo:
     serial: str | None = None
     firmware_version: str | None = None
     hardware_version: str | None = None
+
+    @property
+    def label(self) -> str | None:
+        """Return the name that the apps of Bambu Lab show for the unit.
+
+        That is `AMS-A` for the first unit and `HT-A` for the first one with
+        one tray. An AMS that a printer can only have one of, like an AMS
+        Lite or one that is built in, goes by the name of its kind.
+        """
+        return _ams_label(self.id, self.model)
 
 
 def _ams_module_id(module: dict[str, Any], model: AmsModel, number: str) -> int | None:
@@ -598,6 +619,16 @@ class Ams:
     temperature: float | None = None
     drying_remaining_minutes: int | None = None
     trays: tuple[AmsTray, ...] = ()
+
+    @property
+    def label(self) -> str | None:
+        """Return the name that the apps of Bambu Lab show for the unit.
+
+        That is `AMS-A` for the first unit and `HT-A` for the first one with
+        one tray. An AMS that a printer can only have one of, like an AMS
+        Lite or one that is built in, goes by the name of its kind.
+        """
+        return _ams_label(self.id, self.model)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

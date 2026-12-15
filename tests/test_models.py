@@ -2031,3 +2031,24 @@ def test_ams_features_of_older_firmware(
     info = PrinterInfo(serial=SERIAL, model=model, firmware_version=firmware_version)
 
     assert ams_features(info, Ams(id=0, model=AmsModel.AMS_2_PRO)) == features
+
+
+@pytest.mark.parametrize(
+    ("ams_id", "model", "label"),
+    [
+        pytest.param(0, AmsModel.AMS, "AMS-A", id="first"),
+        pytest.param(3, AmsModel.AMS_2_PRO, "AMS-D", id="fourth"),
+        pytest.param(0, None, "AMS-A", id="unknown_kind"),
+        pytest.param(128, AmsModel.AMS_HT, "HT-A", id="first_with_one_tray"),
+        pytest.param(135, AmsModel.AMS_HT, "HT-H", id="last_with_one_tray"),
+        pytest.param(0, AmsModel.AMS_LITE, "AMS Lite", id="ams_lite"),
+        pytest.param(16, AmsModel.AMS_LITE, "AMS Lite", id="ams_lite_of_an_a2l"),
+        pytest.param(32, AmsModel.AMS_3H, "AMS 3H", id="built_in"),
+        pytest.param(36, AmsModel.AMS_3P, "AMS 3P", id="built_in_of_a_p3c"),
+        pytest.param(32, None, None, id="unknown_kind_without_letter"),
+    ],
+)
+def test_ams_label(ams_id: int, model: AmsModel | None, label: str | None) -> None:
+    """Test the name that the apps of Bambu Lab show for an AMS."""
+    assert Ams(id=ams_id, model=model).label == label
+    assert AmsInfo(id=ams_id, model=model).label == label
