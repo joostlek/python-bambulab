@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from enum import IntFlag, StrEnum, auto
 import math
+from string import ascii_uppercase
 from typing import Any, Final, Self
 
 from .stages import STAGES, PrintStage
@@ -420,6 +421,13 @@ def _model_from_hardware(
     }.get((hardware_version, project_name))
 
 
+def _ams_label(ams_id: int) -> str | None:
+    """Return the letter that a printer shows for an AMS, if it shows one."""
+    if _FIRST_SINGLE_TRAY_AMS <= ams_id <= _LAST_SINGLE_TRAY_AMS:
+        ams_id -= _FIRST_SINGLE_TRAY_AMS
+    return ascii_uppercase[ams_id] if 0 <= ams_id < len(ascii_uppercase) else None
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AmsInfo:
     """What an AMS is: its kind, its serial number and its versions.
@@ -432,6 +440,15 @@ class AmsInfo:
     serial: str | None = None
     firmware_version: str | None = None
     hardware_version: str | None = None
+
+    @property
+    def label(self) -> str | None:
+        """Return the letter that the printer shows for the unit.
+
+        The units with one tray have letters of their own, so the first of
+        them is `A` too. An AMS built into a printer has no letter.
+        """
+        return _ams_label(self.id)
 
 
 def _ams_module_id(module: dict[str, Any], model: AmsModel, number: str) -> int | None:
@@ -593,6 +610,15 @@ class Ams:
     temperature: float | None = None
     drying_remaining_minutes: int | None = None
     trays: tuple[AmsTray, ...] = ()
+
+    @property
+    def label(self) -> str | None:
+        """Return the letter that the printer shows for the unit.
+
+        The units with one tray have letters of their own, so the first of
+        them is `A` too. An AMS built into a printer has no letter.
+        """
+        return _ams_label(self.id)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
