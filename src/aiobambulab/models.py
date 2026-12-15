@@ -424,8 +424,10 @@ def _model_from_hardware(
 def _ams_label(ams_id: int) -> str | None:
     """Return the letter that a printer shows for an AMS, if it shows one."""
     if _FIRST_SINGLE_TRAY_AMS <= ams_id <= _LAST_SINGLE_TRAY_AMS:
-        ams_id -= _FIRST_SINGLE_TRAY_AMS
-    return ascii_uppercase[ams_id] if 0 <= ams_id < len(ascii_uppercase) else None
+        return ascii_uppercase[ams_id - _FIRST_SINGLE_TRAY_AMS]
+    if 0 <= ams_id < _MAX_AMS_WITH_FOUR_TRAYS:
+        return ascii_uppercase[ams_id]
+    return None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -446,7 +448,8 @@ class AmsInfo:
         """Return the letter that the printer shows for the unit.
 
         The units with one tray have letters of their own, so the first of
-        them is `A` too. An AMS built into a printer has no letter.
+        them is `A` too. An AMS that a printer can only have one of, like one
+        that is built in, has no letter.
         """
         return _ams_label(self.id)
 
@@ -616,7 +619,8 @@ class Ams:
         """Return the letter that the printer shows for the unit.
 
         The units with one tray have letters of their own, so the first of
-        them is `A` too. An AMS built into a printer has no letter.
+        them is `A` too. An AMS that a printer can only have one of, like one
+        that is built in, has no letter.
         """
         return _ams_label(self.id)
 

@@ -1998,6 +1998,8 @@ def test_ams_features_of_older_firmware(
         pytest.param(3, "D", id="fourth"),
         pytest.param(128, "A", id="first_with_one_tray"),
         pytest.param(135, "H", id="last_with_one_tray"),
+        pytest.param(4, None, id="past_the_last"),
+        pytest.param(16, None, id="ams_lite_of_an_a2l"),
         pytest.param(32, None, id="built_in"),
         pytest.param(36, None, id="built_in_of_a_p3c"),
     ],
