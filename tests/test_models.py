@@ -997,6 +997,46 @@ def test_filament_source(snow: Any, source: FilamentSource | None) -> None:
     assert state.extruders[0].filament_source == source
 
 
+PLA = Filament(type="PLA")
+PETG = Filament(type="PETG")
+
+
+@pytest.mark.parametrize(
+    ("source", "filament"),
+    [
+        pytest.param(FilamentSource(ams_id=1, tray_id=2), PLA, id="tray"),
+        pytest.param(
+            FilamentSource(external_spool=ExtruderPosition.RIGHT),
+            PETG,
+            id="external_spool",
+        ),
+        pytest.param(
+            FilamentSource(ams_id=0, tray_id=2), None, id="tray_that_is_not_reported"
+        ),
+        pytest.param(
+            FilamentSource(external_spool=ExtruderPosition.LEFT),
+            None,
+            id="external_spool_that_is_not_reported",
+        ),
+        pytest.param(None, None, id="nothing_loaded"),
+    ],
+)
+def test_loaded_filament(
+    source: FilamentSource | None, filament: Filament | None
+) -> None:
+    """The state tells which filament is loaded in an extruder."""
+    state = PrinterState(
+        extruders=(Extruder(position=ExtruderPosition.RIGHT, filament_source=source),),
+        ams=(Ams(id=1, trays=(AmsTray(id=2, filament=PLA),)),),
+        external_spools=(
+            ExternalSpool(extruder=ExtruderPosition.RIGHT, filament=PETG),
+        ),
+    )
+
+    assert state.loaded_filament(ExtruderPosition.RIGHT) == filament
+    assert state.loaded_filament(ExtruderPosition.LEFT) is None
+
+
 def test_active_tray_of_a_printer_with_two_extruders() -> None:
     """The active tray is the one of the extruder that prints."""
     trays = [{"id": str(tray), "tray_type": "PLA"} for tray in range(4)]

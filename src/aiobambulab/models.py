@@ -1527,6 +1527,42 @@ class PrinterState:
     door_open: bool | None = None
     top_cover_open: bool | None = None
 
+    def loaded_filament(self, position: ExtruderPosition) -> Filament | None:
+        """Return the filament that is loaded in an extruder.
+
+        None when no filament is loaded, or when the printer does not tell
+        what is in the tray or on the spool that it comes from.
+        """
+        source = next(
+            (
+                extruder.filament_source
+                for extruder in self.extruders
+                if extruder.position is position
+            ),
+            None,
+        )
+        if source is None:
+            return None
+        if source.external_spool is not None:
+            return next(
+                (
+                    spool.filament
+                    for spool in self.external_spools
+                    if spool.extruder is source.external_spool
+                ),
+                None,
+            )
+        return next(
+            (
+                tray.filament
+                for ams in self.ams
+                if ams.id == source.ams_id
+                for tray in ams.trays
+                if tray.id == source.tray_id
+            ),
+            None,
+        )
+
     @classmethod
     def from_report(
         cls,
