@@ -534,11 +534,17 @@ def test_ams() -> None:
                 ),
                 2: AmsTray(
                     id=2,
-                    filament=Filament(type="PETG", preset_id="GFG99"),
+                    filament=Filament(
+                        type="PETG", name="Generic PETG", preset_id="GFG99"
+                    ),
                     state=TrayState.READY,
                 ),
                 3: AmsTray(
-                    id=3, filament=Filament(preset_id="GFL99"), state=TrayState.READY
+                    id=3,
+                    filament=Filament(
+                        type="PLA", name="Generic PLA", preset_id="GFL99"
+                    ),
+                    state=TrayState.READY,
                 ),
             },
         ),
@@ -752,20 +758,28 @@ def test_filament_color(color: Any, expected: str | None) -> None:
     )
 
 
+def _pla(name: str, preset: str, color: str) -> Filament:
+    return Filament(
+        type="PLA", name=name, preset_id=preset, color=color, colors=(color,)
+    )
+
+
 H2C_NOZZLE = Nozzle(
     diameter=0.4,
     type="HS01",
     serial="20D00A000000001",
     print_time=timedelta(seconds=257323),
+    filament=_pla("PLA Matte", "GFA01", "FFFFFFFF"),
 )
 
 
-def _rack_nozzle(number: int, seconds: int) -> Nozzle:
+def _rack_nozzle(number: int, seconds: int, filament: Filament) -> Nozzle:
     return Nozzle(
         diameter=0.4,
         type="HS01",
         serial=f"20D00A00000000{number}",
         print_time=timedelta(seconds=seconds),
+        filament=filament,
     )
 
 
@@ -790,11 +804,41 @@ def test_extruders_of_a_printer_with_a_nozzle_rack() -> None:
         ),
     )
     assert tuple(state.nozzle_rack.values()) == (
-        RackSlot(number=1, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(3, 499837)),
-        RackSlot(number=2, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(6, 77918)),
-        RackSlot(number=3, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(2, 249280)),
-        RackSlot(number=4, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(5, 149157)),
-        RackSlot(number=5, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(4, 40696)),
+        RackSlot(
+            number=1,
+            state=RackSlotState.DOCKED,
+            nozzle=_rack_nozzle(
+                3,
+                499837,
+                Filament(
+                    type="ASA",
+                    name="Generic ASA",
+                    preset_id="GFB98",
+                    color="161616FF",
+                    colors=("161616FF",),
+                ),
+            ),
+        ),
+        RackSlot(
+            number=2,
+            state=RackSlotState.DOCKED,
+            nozzle=_rack_nozzle(6, 77918, _pla("PLA Matte", "GFA01", "E8DBB7FF")),
+        ),
+        RackSlot(
+            number=3,
+            state=RackSlotState.DOCKED,
+            nozzle=_rack_nozzle(2, 249280, _pla("PLA Basic", "GFA00", "FFFFFFFF")),
+        ),
+        RackSlot(
+            number=4,
+            state=RackSlotState.DOCKED,
+            nozzle=_rack_nozzle(5, 149157, _pla("PLA Basic", "GFA00", "00AE42FF")),
+        ),
+        RackSlot(
+            number=5,
+            state=RackSlotState.DOCKED,
+            nozzle=_rack_nozzle(4, 40696, _pla("PLA Matte", "GFA01", "61C680FF")),
+        ),
         RackSlot(number=6, state=RackSlotState.MOUNTED, nozzle=H2C_NOZZLE),
     )
     assert tuple(state.external_spools.values()) == (
@@ -818,6 +862,7 @@ def test_extruder_of_a_printer_without_a_nozzle_rack() -> None:
     # The preset of a spool without a tag is picked by hand.
     filament = Filament(
         type="PLA",
+        name="PLA Basic",
         preset_id="GFA00",
         color="FFFFFFFF",
         colors=("FFFFFFFF",),
@@ -1006,6 +1051,56 @@ def test_filament_source(snow: Any, source: FilamentSource | None) -> None:
 
 PLA = Filament(type="PLA")
 PETG = Filament(type="PETG")
+
+
+@pytest.mark.parametrize(
+    ("tray", "filament"),
+    [
+        pytest.param(
+            {"tray_type": "PLA", "tray_sub_brands": "", "tray_info_idx": "GFL01"},
+            Filament(type="PLA", name="PolyTerra PLA", preset_id="GFL01"),
+            id="name_of_the_preset",
+        ),
+        pytest.param(
+            {"tray_type": "", "tray_info_idx": "GFG99"},
+            Filament(type="PETG", name="Generic PETG", preset_id="GFG99"),
+            id="type_of_the_preset",
+        ),
+        pytest.param(
+            {
+                "tray_type": "PLA-S",
+                "tray_sub_brands": "Support for PLA",
+                "tray_info_idx": "GFS02",
+            },
+            Filament(type="PLA-S", name="Support for PLA", preset_id="GFS02"),
+            id="what_the_printer_reports_comes_first",
+        ),
+        pytest.param(
+            {"tray_type": "PLA", "tray_info_idx": "P1234567"},
+            Filament(type="PLA", preset_id="P1234567"),
+            id="preset_that_is_not_known",
+        ),
+    ],
+)
+def test_filament_of_a_preset(tray: dict[str, Any], filament: Filament) -> None:
+    """A spool that is set by hand has the name and the type of its preset."""
+    report = {"ams": {"ams": [{"id": "0", "tray": [{"id": "0", **tray}]}]}}
+
+    assert PrinterState.from_report(report).ams[0].trays[0].filament == filament
+
+
+@pytest.mark.parametrize(
+    ("filament", "label"),
+    [
+        (Filament(type="PLA", name="PLA Matte"), "PLA Matte"),
+        (Filament(type="PLA"), "PLA"),
+        (Filament(preset_id="P1234567"), None),
+    ],
+    ids=["name", "type", "nothing_known"],
+)
+def test_label_of_a_filament(filament: Filament, label: str | None) -> None:
+    """A filament goes by its name, or by its type when it has no name."""
+    assert filament.label == label
 
 
 @pytest.mark.parametrize(
@@ -1323,6 +1418,36 @@ def test_models_of_a_nozzle() -> None:
         ({"sn": "20D00A000000009", "p_t": 1e19}, Nozzle(serial="20D00A000000009")),
         ({"diameter": 0, "type": "", "sn": "N/A", "p_t": 0}, Nozzle()),
         ({"sn": "N/A", "p_t": 500}, Nozzle()),
+        pytest.param(
+            {"fila_id": "GFG02", "color_m": "00ae42ff"},
+            Nozzle(
+                filament=Filament(
+                    type="PETG",
+                    name="PETG HF",
+                    preset_id="GFG02",
+                    color="00AE42FF",
+                    colors=("00AE42FF",),
+                )
+            ),
+            id="filament",
+        ),
+        pytest.param(
+            {"fila_id": "P1234567", "color_m": "00AE42FF"},
+            Nozzle(
+                filament=Filament(
+                    preset_id="P1234567", color="00AE42FF", colors=("00AE42FF",)
+                )
+            ),
+            id="filament_of_a_preset_that_is_not_known",
+        ),
+        pytest.param(
+            {"fila_id": "GFA00"},
+            Nozzle(filament=Filament(type="PLA", name="PLA Basic", preset_id="GFA00")),
+            id="filament_without_color",
+        ),
+        pytest.param(
+            {"fila_id": "", "color_m": "00000000"}, Nozzle(), id="no_filament"
+        ),
     ],
 )
 def test_nozzle(entry: dict[str, Any], nozzle: Nozzle) -> None:
