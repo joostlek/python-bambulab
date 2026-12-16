@@ -1792,6 +1792,35 @@ def test_ams_lite_of_an_a2l() -> None:
     )
 
 
+def test_ams_without_a_kind_in_the_status() -> None:
+    """Older firmware only tells the kind of an AMS with its version."""
+    report = {
+        "ams": {
+            "ams": [
+                {"id": "0", "humidity": "4", "temp": "24.5"},
+                {"id": "1", "info": "1003", "temp": "24.5"},
+                {"id": "2", "temp": "24.5"},
+            ]
+        }
+    }
+
+    state = PrinterState.from_report(
+        report, ams_models={0: AmsModel.AMS_LITE, 1: AmsModel.AMS}
+    )
+
+    assert state.ams == (
+        Ams(id=0, model=AmsModel.AMS_LITE),
+        Ams(
+            id=1,
+            model=AmsModel.AMS_2_PRO,
+            extruder=ExtruderPosition.RIGHT,
+            temperature=24.5,
+        ),
+        Ams(id=2, temperature=24.5),
+    )
+    assert state.ams[0].label == "AMS Lite"
+
+
 def test_ams_features_without_a_kind_in_the_status() -> None:
     """Older firmware only tells the kind of an AMS with its version."""
     info = PrinterInfo(

@@ -7,9 +7,12 @@ from datetime import timedelta
 from enum import IntFlag, StrEnum, auto
 import math
 from string import ascii_uppercase
-from typing import Any, Final, Self
+from typing import TYPE_CHECKING, Any, Final, Self
 
 from .stages import STAGES, PrintStage
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class PrinterModel(StrEnum):
@@ -1283,6 +1286,7 @@ def _ams(
     report: dict[str, Any],
     active: FilamentSource | None,
     loaded: dict[FilamentSource, ExtruderPosition],
+    models: Mapping[int, AmsModel],
 ) -> tuple[Ams, ...]:
     """Return the AMS units of the printer."""
     ams = report.get("ams")
@@ -1293,7 +1297,10 @@ def _ams(
         # The last digit holds the kind of the unit, the third to last holds
         # the extruder that it feeds.
         info = _ams_flags(unit)
-        model = None if info is None else _AMS_MODELS.get(info & 0xF)
+        # Older firmware only tells the kind of a unit with its version.
+        model = (None if info is None else _AMS_MODELS.get(info & 0xF)) or models.get(
+            ams_id
+        )
         # A unit reports values it does not measure, like 0 for its humidity.
         # Those of a unit of an unknown kind are kept.
         features = ~AmsFeature(0) if model is None else _AMS_FEATURES[model]
@@ -1605,10 +1612,13 @@ class PrinterState:
         report: dict[str, Any],
         model: PrinterModel | None = None,
         firmware_version: str | None = None,
+        ams_models: Mapping[int, AmsModel] | None = None,
     ) -> Self:
         """Create the state from the status a printer reports.
 
-        An unknown firmware version is taken to be recent.
+        An unknown firmware version is taken to be recent. The kinds of the AMS
+        units, by their id, are for the units whose kind the status does not
+        tell.
         """
         speed_level = _as_int(report.get("spd_lvl"))
         print_state = _print_state(report)
@@ -1655,7 +1665,7 @@ class PrinterState:
             errors=_errors(report),
             extruders=extruders,
             nozzle_rack=_nozzle_rack(report, nozzles, model),
-            ams=_ams(report, active_source, loaded),
+            ams=_ams(report, active_source, loaded, ams_models or {}),
             # The spools of a printer that changes tools are in its built-in AMS.
             external_spools=(
                 ()
