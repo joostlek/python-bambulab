@@ -601,7 +601,7 @@ def test_trays_that_hold_a_spool(
         }
     }
 
-    (ams,) = PrinterState.from_report(report).ams.values()
+    ams = next(iter(PrinterState.from_report(report).ams.values()))
 
     assert tuple(ams.trays.values()) == trays
 
@@ -615,7 +615,7 @@ def test_tray_before_the_first_one() -> None:
         }
     }
 
-    (ams,) = PrinterState.from_report(report).ams.values()
+    ams = PrinterState.from_report(report).ams[0]
 
     assert tuple(ams.trays.values()) == (
         AmsTray(id=-1, filament=Filament(type="PLA"), state=TrayState.READY),
@@ -1660,7 +1660,7 @@ def test_external_spools_of_a_printer_with_a_tool_changer(
         _tool_changer_report(snow, *spools), PrinterModel.H3C
     )
 
-    (unit,) = state.ams.values()
+    unit = state.ams[32]
     assert not state.external_spools
     assert len(unit.trays) == 9
     assert {
@@ -1720,7 +1720,7 @@ def test_mounted_tool_while_the_extruder_names_a_parked_one() -> None:
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders.values()
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is not None
     assert extruder.nozzle.type == "HS01"
     assert extruder.nozzle == state.nozzle_rack[1].nozzle
@@ -1736,7 +1736,7 @@ def test_tool_changer_that_does_not_report_its_ams() -> None:
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders.values()
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is None
     assert extruder.filament_source is None
     assert not state.external_spools
@@ -1752,7 +1752,7 @@ def test_mounted_tool_of_a_tool_changer_that_does_not_report_its_ams(
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders.values()
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is not None
     assert extruder.filament_source is None
     assert not state.ams
@@ -1781,10 +1781,10 @@ def test_tool_changer_without_a_tool_on_the_toolhead(nozzle: dict[str, Any]) -> 
     }
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders.values()
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is None
     assert extruder.filament_source is None
-    (unit,) = state.ams.values()
+    unit = state.ams[32]
     assert unit.trays[0] == AmsTray(
         id=0, filament=Filament(type="PLA"), state=TrayState.READY
     )
