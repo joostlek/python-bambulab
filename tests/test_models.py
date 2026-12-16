@@ -22,6 +22,7 @@ from aiobambulab import (
     Nozzle,
     NozzleFlow,
     NozzleMaterial,
+    NozzleModel,
     PrinterError,
     PrinterFeature,
     PrinterInfo,
@@ -1266,6 +1267,40 @@ def test_type_of_a_nozzle(
     assert nozzle.tool is tool
     assert nozzle.material is material
     assert nozzle.flow is flow
+
+
+@pytest.mark.parametrize(
+    ("diameter", "kind", "model"),
+    [
+        (0.4, "HS01", NozzleModel.STANDARD_0_4),
+        (0.6, "HH01", NozzleModel.HIGH_0_6),
+        (0.4, "HT01", NozzleModel.TPU_285_0_4),
+        (0.2, "HS00", NozzleModel.STANDARD_0_2),
+        pytest.param(1.0, "HS01", None, id="diameter_that_is_not_known"),
+        pytest.param(0.2, "HU01", None, id="flow_that_does_not_come_in_this_diameter"),
+        pytest.param(0.4, "HZ01", None, id="flow_that_is_not_known"),
+        pytest.param(0.4, "hardened_steel", None, id="flow_that_is_not_told"),
+        pytest.param(None, "HS01", None, id="diameter_that_is_not_told"),
+        pytest.param(0.4, "CP00", None, id="cutter"),
+    ],
+)
+def test_model_of_a_nozzle(
+    diameter: float | None, kind: str, model: NozzleModel | None
+) -> None:
+    """A nozzle of a known flow and diameter is one of the known models."""
+    assert Nozzle(diameter=diameter, type=kind).model is model
+
+
+def test_models_of_a_nozzle() -> None:
+    """Only a standard and a high flow nozzle come in every diameter."""
+    every = {NozzleFlow.STANDARD, NozzleFlow.HIGH}
+
+    assert {model.value for model in NozzleModel} == {
+        f"{flow}_{diameter}"
+        for flow in NozzleFlow
+        for diameter in ("0_2", "0_4", "0_6", "0_8")
+        if flow in every or diameter in ("0_4", "0_6")
+    }
 
 
 @pytest.mark.parametrize(
