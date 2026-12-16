@@ -856,7 +856,7 @@ async def test_update_of_a_tray(printer: FakePrinter, client: BambuLabClient) ->
         state=TrayState.LOADED,
         extruder=ExtruderPosition.RIGHT,
     )
-    assert client.state.ams[0].trays == (
+    assert tuple(client.state.ams[0].trays.values()) == (
         pla,
         AmsTray(
             id=1, filament=Filament(type="PETG", remaining=50), state=TrayState.READY
@@ -872,20 +872,20 @@ async def test_update_of_a_tray(printer: FakePrinter, client: BambuLabClient) ->
     await wait_for(lambda: client.state.ams[0].trays[1] == less_petg)
 
     assert client.state.ams[0].humidity_index == 4
-    assert client.state.ams[0].trays == (pla, less_petg)
+    assert tuple(client.state.ams[0].trays.values()) == (pla, less_petg)
 
     # A tray that only has an id anymore, is empty.
     printer.push(status(ams={"ams": [{"id": "0", "tray": [{"id": "1"}]}]}))
     await wait_for(lambda: client.state.ams[0].trays[1].filament is None)
 
-    assert client.state.ams[0].trays == (pla, AmsTray(id=1))
+    assert tuple(client.state.ams[0].trays.values()) == (pla, AmsTray(id=1))
 
     # An AMS that was not there before, is added.
     printer.push(status(ams={"ams": [{"id": "1", "tray": [{"id": "0"}]}]}))
     await wait_for(lambda: len(client.state.ams) == 2)
 
-    assert client.state.ams[0].trays == (pla, AmsTray(id=1))
-    assert client.state.ams[1].trays == (AmsTray(id=0),)
+    assert tuple(client.state.ams[0].trays.values()) == (pla, AmsTray(id=1))
+    assert tuple(client.state.ams[1].trays.values()) == (AmsTray(id=0),)
 
 
 async def test_refresh(printer: FakePrinter, client: BambuLabClient) -> None:
@@ -938,7 +938,9 @@ async def test_set_temperatures(printer: FakePrinter, client: BambuLabClient) ->
     await client.connect()
 
     await client.set_nozzle_temperature(215)
-    await wait_for(lambda: client.state.extruders[0].target_temperature == 215)
+    await wait_for(
+        lambda: client.state.extruders[ExtruderPosition.RIGHT].target_temperature == 215
+    )
     await client.set_bed_temperature(0)
     await wait_for(lambda: client.state.bed_target_temperature == 0)
 
@@ -1109,6 +1111,6 @@ async def test_ams_kind_from_the_version(
 
     await client.connect()
 
-    assert client.state.ams == (Ams(id=0, model=AmsModel.AMS_LITE),)
+    assert client.state.ams == {0: Ams(id=0, model=AmsModel.AMS_LITE)}
     assert client.state.ams[0].label == "AMS Lite"
     assert client.ams_features(0) == AmsFeature(0)
