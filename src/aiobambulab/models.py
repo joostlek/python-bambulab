@@ -9,6 +9,7 @@ import math
 from string import ascii_uppercase
 from typing import TYPE_CHECKING, Any, Final, Self
 
+from .filaments import FILAMENT_PRESETS
 from .stages import STAGES, PrintStage
 
 if TYPE_CHECKING:
@@ -604,6 +605,11 @@ class Filament:
     nozzle_temperature_min: int | None = None
     nozzle_temperature_max: int | None = None
 
+    @property
+    def label(self) -> str | None:
+        """Return the name to show for the filament: its name, or else its type."""
+        return self.name or self.type
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class AmsTray:
@@ -699,6 +705,9 @@ class Nozzle:
     time that it printed for. The type is the one the printer reports, which
     tells the tool, the material and the flow.
 
+    The filament is the one that was last in the nozzle. It only has a name
+    and a type when its preset is a known one.
+
     A printer reports any other tool that goes in the place of a nozzle as one,
     without a material and a flow.
     """
@@ -707,6 +716,7 @@ class Nozzle:
     type: str | None = None
     serial: str | None = None
     print_time: timedelta | None = None
+    filament: Filament | None = None
 
     @property
     def _code(self) -> str | None:
@@ -844,6 +854,11 @@ def _colors(value: Any) -> tuple[str, ...]:
     return tuple(color for item in value if (color := _color(item)) is not None)
 
 
+def _preset(preset: str | None) -> tuple[str | None, str | None]:
+    """Return the name and the type of the filament of a preset, if it is known."""
+    return FILAMENT_PRESETS.get(preset or "", (None, None))
+
+
 def _filament(tray: dict[str, Any]) -> Filament | None:
     """Return the filament of a tray, or None if the tray is empty."""
     kind = _as_text(tray.get("tray_type"))
@@ -856,10 +871,13 @@ def _filament(tray: dict[str, Any]) -> Filament | None:
     tagged = any(tag and tag.strip("0") for tag in tags)
     remaining = _as_int(tray.get("remain")) if tagged else None
     color = _color(tray.get("tray_color"))
+    preset = _as_text(tray.get("tray_info_idx"))
+    # A spool that is set by hand only has the name and the type of its preset.
+    name, preset_kind = _preset(preset)
     return Filament(
-        type=kind,
-        name=_as_text(tray.get("tray_sub_brands")),
-        preset_id=_as_text(tray.get("tray_info_idx")),
+        type=kind or preset_kind,
+        name=_as_text(tray.get("tray_sub_brands")) or name,
+        preset_id=preset,
         color=color,
         colors=_colors(tray.get("cols")) or ((color,) if color else ()),
         weight=_as_int(tray.get("tray_weight")) or None,
@@ -955,6 +973,23 @@ def _print_time(value: Any) -> timedelta | None:
         return None
 
 
+def _nozzle_filament(entry: dict[str, Any]) -> Filament | None:
+    """Return the filament that was last in a nozzle, or None if there was none."""
+    preset = _as_text(entry.get("fila_id"))
+    color = _color(entry.get("color_m"))
+    if preset is None:
+        # A nozzle without filament reports a color that cannot be seen.
+        return None
+    name, kind = _preset(preset)
+    return Filament(
+        type=kind,
+        name=name,
+        preset_id=preset,
+        color=color,
+        colors=(color,) if color else (),
+    )
+
+
 def _nozzle(entry: dict[str, Any]) -> Nozzle:
     """Return a nozzle the printer reports."""
     serial = _serial(entry.get("sn"))
@@ -963,6 +998,7 @@ def _nozzle(entry: dict[str, Any]) -> Nozzle:
         type=_as_text(entry.get("type")),
         serial=serial,
         print_time=None if serial is None else _print_time(entry.get("p_t")),
+        filament=_nozzle_filament(entry),
     )
 
 
