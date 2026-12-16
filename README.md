@@ -143,7 +143,7 @@ They come from the model. A P1P only has the fans with the kit that makes it a P
 
 - `HUMIDITY`: `humidity` and `humidity_index`.
 - `TEMPERATURE`: `temperature`.
-- `DRYING`: `drying_remaining_minutes`.
+- `DRYING`: `drying`, `drying_remaining_minutes`.
 
 They come from the kind of the unit, and from the firmware of the printer, since older firmware does not report them. In the state, what a unit does not measure is None, even when the printer sends a value for it.
 
