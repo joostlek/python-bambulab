@@ -100,10 +100,10 @@ asyncio.run(main())
 - `part_fan_speed`, `aux_fan_speed`, `chamber_fan_speed`, and `heatbreak_fan_speed`: the speed of each fan, as a percentage.
 - `print_error`: the code of what went wrong with the print job, like `0700_8006`.
 - `errors`: the problems the printer reports, each with the code that Bambu Lab calls an HMS code, and a severity.
-- `extruders`: one or two, the right one first. Each has its temperature and the temperature it is set to, the `Nozzle` that is on it, whether it is the one that prints, and the tray or external spool its filament comes from. `state.loaded_filament(position)` gives the `Filament` that is loaded in an extruder.
-- `nozzle_rack`: the slots of the rack of a printer that changes nozzles, and nothing for other printers. A slot is docked, mounted, or empty, and keeps its nozzle while that one is on the extruder. A nozzle from the rack has a serial number and the time it printed for. Every `Nozzle` tells its diameter, its `material` and its `flow`. A cutter or a pen is a `Nozzle` too, and `tool` tells which.
-- `ams`: the AMS units, each with its kind, the extruder it feeds, its humidity, its temperature, how long it still dries its filament, and its trays. `label` is the name the apps of Bambu Lab show for a unit, like `AMS-A` or `HT-A`. An AMS that a printer can only have one of, like an AMS Lite or one that is built in, goes by the name of its kind. A tray has the `Filament` that is in it, with its type, name, color, and what remains of it. An empty tray has none, and a spool the printer knows nothing of has a `Filament` without a type. What remains is only known for a spool with a tag of Bambu Lab. `active` tells which tray the printer prints from.
-- `external_spools`: the spools that are not in an AMS, one for each extruder, with the same as a tray. A printer that changes tools, like the H3C, has none: the spool of a tool is in the tray of that tool in the built-in AMS.
+- `extruders`: one or two, by their position, the right one first. Each has its temperature and the temperature it is set to, the `Nozzle` that is on it, whether it is the one that prints, and the tray or external spool its filament comes from. `state.loaded_filament(position)` gives the `Filament` that is loaded in an extruder.
+- `nozzle_rack`: the slots of the rack of a printer that changes nozzles, by their number, and nothing for other printers. A slot is docked, mounted, or empty, and keeps its nozzle while that one is on the extruder. A nozzle from the rack has a serial number and the time it printed for. Every `Nozzle` tells its diameter, its `material` and its `flow`. A cutter or a pen is a `Nozzle` too, and `tool` tells which.
+- `ams`: the AMS units, by their id, each with its kind, the extruder it feeds, its humidity, its temperature, how long it still dries its filament, and its trays, by their id. `label` is the name the apps of Bambu Lab show for a unit, like `AMS-A` or `HT-A`. An AMS that a printer can only have one of, like an AMS Lite or one that is built in, goes by the name of its kind. A tray has the `Filament` that is in it, with its type, name, color, and what remains of it. An empty tray has none, and a spool the printer knows nothing of has a `Filament` without a type. What remains is only known for a spool with a tag of Bambu Lab. `active` tells which tray the printer prints from.
+- `external_spools`: the spools that are not in an AMS, by the position of their extruder, with the same as a tray. A printer that changes tools, like the H3C, has none: the spool of a tool is in the tray of that tool in the built-in AMS.
 - `timelapse_enabled` and `recording_enabled`: what the camera does during a print job.
 - `sd_card_present`.
 - `upgrade_kit_installed`: whether a P1P has the kit that makes it a P1S. None for other models.
@@ -112,7 +112,7 @@ asyncio.run(main())
 
 The texts that go with the codes of errors are not part of this library. Bambu Lab publishes them.
 
-`client.info.ams` has what each AMS is: its kind, its serial number, its versions, and the same `label`.
+`client.info.ams` has what each AMS is, by its id: its kind, its serial number, its versions, and the same `label`.
 
 ### Features
 
@@ -124,8 +124,8 @@ from aiobambulab import AmsFeature, Fan, PrinterFeature
 if PrinterFeature.CHAMBER_FAN in client.features:
     await client.set_fan_speed(Fan.CHAMBER, 50)
 
-for unit in client.state.ams:
-    if AmsFeature.DRYING in client.ams_features(unit.id):
+for ams_id, unit in client.state.ams.items():
+    if AmsFeature.DRYING in client.ams_features(ams_id):
         print(unit.drying_remaining_minutes)
 ```
 

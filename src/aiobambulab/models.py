@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import IntFlag, StrEnum, auto
 import math
@@ -473,8 +473,8 @@ def _ams_module_id(module: dict[str, Any], model: AmsModel, number: str) -> int 
     return _BUILT_IN_AMS[model] if module_id is None else module_id
 
 
-def _ams_info(modules: list[dict[str, Any]]) -> tuple[AmsInfo, ...]:
-    """Return the AMS units among the modules a printer reports."""
+def _ams_info(modules: list[dict[str, Any]]) -> dict[int, AmsInfo]:
+    """Return the AMS units among the modules a printer reports, by their id."""
     units = []
     for module in modules:
         kind, _, number = str(module.get("name", "")).partition("/")
@@ -491,19 +491,22 @@ def _ams_info(modules: list[dict[str, Any]]) -> tuple[AmsInfo, ...]:
                 hardware_version=_as_text(module.get("hw_ver")),
             )
         )
-    return tuple(sorted(units, key=lambda unit: unit.id))
+    return {unit.id: unit for unit in sorted(units, key=lambda unit: unit.id)}
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PrinterInfo:
-    """What a printer is: its model and its versions, and the same of each AMS."""
+    """What a printer is: its model and its versions, and the same of each AMS.
+
+    The AMS units are by their id.
+    """
 
     serial: str
     model: PrinterModel | None = None
     model_name: str | None = None
     firmware_version: str | None = None
     hardware_version: str | None = None
-    ams: tuple[AmsInfo, ...] = ()
+    ams: dict[int, AmsInfo] = field(default_factory=dict)
 
     @classmethod
     def from_modules(cls, serial: str, modules: Any) -> Self:
@@ -611,7 +614,7 @@ class Ams:
     What a unit of a known kind does not measure is None.
 
     The extruder is the one that the unit feeds. It is None when the printer
-    does not tell, or when the unit can feed both.
+    does not tell, or when the unit can feed both. The trays are by their id.
     """
 
     id: int
@@ -621,7 +624,7 @@ class Ams:
     humidity: int | None = None
     temperature: float | None = None
     drying_remaining_minutes: int | None = None
-    trays: tuple[AmsTray, ...] = ()
+    trays: dict[int, AmsTray] = field(default_factory=dict)
 
     @property
     def label(self) -> str | None:
@@ -954,7 +957,7 @@ def _nozzles(report: dict[str, Any]) -> dict[int, Nozzle]:
     return {place: _nozzle(entry) for place, entry in _nozzle_entries(report).items()}
 
 
-def _legacy_extruder(report: dict[str, Any]) -> tuple[Extruder, ...]:
+def _legacy_extruder(report: dict[str, Any]) -> Extruder | None:
     """Return the extruder of a printer that only reports about its nozzle."""
     temperature = _as_degrees(report.get("nozzle_temper"))
     target_temperature = _as_degrees(report.get("nozzle_target_temper"))
@@ -963,20 +966,18 @@ def _legacy_extruder(report: dict[str, Any]) -> tuple[Extruder, ...]:
     if all(
         value is None for value in (temperature, target_temperature, diameter, kind)
     ):
-        return ()
-    return (
-        Extruder(
-            position=ExtruderPosition.RIGHT,
-            temperature=temperature,
-            target_temperature=target_temperature,
-            active=True,
-            nozzle=(
-                None
-                if diameter is None and kind is None
-                else Nozzle(diameter=diameter, type=kind)
-            ),
-            filament_source=_legacy_filament_source(report),
+        return None
+    return Extruder(
+        position=ExtruderPosition.RIGHT,
+        temperature=temperature,
+        target_temperature=target_temperature,
+        active=True,
+        nozzle=(
+            None
+            if diameter is None and kind is None
+            else Nozzle(diameter=diameter, type=kind)
         ),
+        filament_source=_legacy_filament_source(report),
     )
 
 
@@ -987,16 +988,17 @@ def _changes_tools(report: dict[str, Any], model: PrinterModel | None) -> bool:
 
 def _extruders(
     report: dict[str, Any], nozzles: dict[int, Nozzle], model: PrinterModel | None
-) -> tuple[Extruder, ...]:
-    """Return the extruders of the printer, the right one first."""
+) -> dict[ExtruderPosition, Extruder]:
+    """Return the extruders of the printer by their position, the right one first."""
     block = _device(report, "extruder")
     entries = {
         extruder_id: entry
         for entry in _entries(block.get("info"))
         if (extruder_id := _as_int(entry.get("id"))) in _EXTRUDER_POSITIONS
     }
+    legacy = _legacy_extruder(report)
     if not entries:
-        return _legacy_extruder(report)
+        return {legacy.position: legacy} if legacy else {}
     # The low 4 bits hold the number of extruders, the next 4 bits hold the
     # one that prints. That is none of them while the printer switches.
     active = (_as_int(block.get("state")) or 0) >> 4 & 0xF
@@ -1004,7 +1006,7 @@ def _extruders(
     # and the nozzle of the last tool. Each tool tells its own.
     tool = _mounted_tool(report)
     parked = _changes_tools(report, model) and tool is None
-    extruders = []
+    extruders = {}
     for extruder_id, entry in sorted(entries.items()):
         # The low 16 bits hold the current temperature, the high 16 bits hold
         # the target.
@@ -1027,19 +1029,19 @@ def _extruders(
             ),
             filament_source=_extruder_filament_source(report, model, entry, tool),
         )
-        if extruder.active and (legacy := _legacy_extruder(report)):
+        if extruder.active and legacy:
             # What the printer also reports about the extruder that prints,
             # for what it leaves out here.
             if temperature is None:
                 extruder = replace(
                     extruder,
-                    temperature=legacy[0].temperature,
-                    target_temperature=legacy[0].target_temperature,
+                    temperature=legacy.temperature,
+                    target_temperature=legacy.target_temperature,
                 )
             if extruder.nozzle is None and not parked:
-                extruder = replace(extruder, nozzle=legacy[0].nozzle)
-        extruders.append(extruder)
-    return tuple(extruders)
+                extruder = replace(extruder, nozzle=legacy.nozzle)
+        extruders[extruder.position] = extruder
+    return extruders
 
 
 def _extruder_filament_source(
@@ -1090,8 +1092,8 @@ def _mounted_from(
 
 def _nozzle_rack(
     report: dict[str, Any], nozzles: dict[int, Nozzle], model: PrinterModel | None
-) -> tuple[RackSlot, ...]:
-    """Return the slots of the nozzle rack, or nothing without a rack."""
+) -> dict[int, RackSlot]:
+    """Return the slots of the nozzle rack by number, or nothing without a rack."""
     device = report.get("device")
     # A printer that changes tools always has its rack.
     changes_tools = _changes_tools(report, model)
@@ -1100,14 +1102,14 @@ def _nozzle_rack(
     )
     last = max(nozzles, default=0)
     if not has_rack and last < _FIRST_RACK_SLOT:
-        return ()
+        return {}
     count = _RACK_SLOTS if model is None else _TOOLS.get(model, _RACK_SLOTS)
     places = range(_FIRST_RACK_SLOT, max(last + 1, _FIRST_RACK_SLOT + count))
     home = _mounted_from(report, nozzles, places)
     if changes_tools and home is not None and places.stop <= home < _LAST_TOOL_SLOT:
         # The tool on the toolhead may belong after the last one that is docked.
         places = range(_FIRST_RACK_SLOT, home + 1)
-    slots = []
+    slots = {}
     for place in places:
         number = place - _FIRST_RACK_SLOT + 1
         if place in nozzles:
@@ -1120,8 +1122,8 @@ def _nozzle_rack(
             )
         else:
             slot = RackSlot(number=number)
-        slots.append(slot)
-    return tuple(slots)
+        slots[number] = slot
+    return slots
 
 
 def _as_flags(value: Any) -> int | None:
@@ -1287,10 +1289,10 @@ def _ams(
     active: FilamentSource | None,
     loaded: dict[FilamentSource, ExtruderPosition],
     models: Mapping[int, AmsModel],
-) -> tuple[Ams, ...]:
-    """Return the AMS units of the printer."""
+) -> dict[int, Ams]:
+    """Return the AMS units of the printer, by their id."""
     ams = report.get("ams")
-    result = []
+    result = {}
     for unit in _entries(ams.get("ams") if isinstance(ams, dict) else None):
         if (ams_id := _as_int(unit.get("id"))) is None:
             continue
@@ -1308,36 +1310,34 @@ def _ams(
         filaments = _ams_filaments(
             report, unit, model, _held_spools(report, ams_id, info)
         )
-        result.append(
-            Ams(
-                id=ams_id,
-                model=model,
-                extruder=(
-                    None if info is None else _EXTRUDER_POSITIONS.get(info >> 8 & 0xF)
-                ),
-                humidity_index=(
-                    _in_range(_as_int(unit.get("humidity")), 1, 5) if humidity else None
-                ),
-                humidity=(
-                    _in_range(_as_int(unit.get("humidity_raw")), 0, 100)
-                    if humidity
-                    else None
-                ),
-                temperature=(
-                    _as_float(unit.get("temp"))
-                    if AmsFeature.TEMPERATURE in features
-                    else None
-                ),
-                drying_remaining_minutes=(
-                    _drying_minutes(unit) if AmsFeature.DRYING in features else None
-                ),
-                trays=tuple(
-                    _ams_tray(ams_id, tray_id, filament, active, loaded)
-                    for tray_id, filament in filaments.items()
-                ),
-            )
+        result[ams_id] = Ams(
+            id=ams_id,
+            model=model,
+            extruder=(
+                None if info is None else _EXTRUDER_POSITIONS.get(info >> 8 & 0xF)
+            ),
+            humidity_index=(
+                _in_range(_as_int(unit.get("humidity")), 1, 5) if humidity else None
+            ),
+            humidity=(
+                _in_range(_as_int(unit.get("humidity_raw")), 0, 100)
+                if humidity
+                else None
+            ),
+            temperature=(
+                _as_float(unit.get("temp"))
+                if AmsFeature.TEMPERATURE in features
+                else None
+            ),
+            drying_remaining_minutes=(
+                _drying_minutes(unit) if AmsFeature.DRYING in features else None
+            ),
+            trays={
+                tray_id: _ams_tray(ams_id, tray_id, filament, active, loaded)
+                for tray_id, filament in filaments.items()
+            },
         )
-    return tuple(result)
+    return result
 
 
 def _external_spools(
@@ -1345,8 +1345,8 @@ def _external_spools(
     active: FilamentSource | None,
     loaded: dict[FilamentSource, ExtruderPosition],
     extruders: int,
-) -> tuple[ExternalSpool, ...]:
-    """Return the external spools of the printer, the right one first."""
+) -> dict[ExtruderPosition, ExternalSpool]:
+    """Return the external spools by their extruder, the right one first."""
     filaments = {
         _EXTERNAL_SPOOLS[spool_id]: _filament(slot)
         for slot in _entries(report.get("vir_slot"))
@@ -1358,8 +1358,8 @@ def _external_spools(
     if extruders < 2 and len(filaments) == 1:
         # Whatever its id, the spool of a printer with one extruder is of that one.
         filaments = {ExtruderPosition.RIGHT: next(iter(filaments.values()))}
-    return tuple(
-        ExternalSpool(
+    return {
+        position: ExternalSpool(
             extruder=position,
             filament=filaments[position],
             active=active == FilamentSource(external_spool=position),
@@ -1370,7 +1370,7 @@ def _external_spools(
         )
         for position in ExtruderPosition
         if position in filaments
-    )
+    }
 
 
 def _enabled(value: Any) -> bool | None:
@@ -1529,6 +1529,9 @@ class PrinterState:
     A printer has one or two extruders, each with its temperature and its
     nozzle. The nozzle rack has no slots on a printer without one.
 
+    The extruders and the external spools are by their position, the slots of
+    the nozzle rack by their number, and the AMS units by their id.
+
     `upgrade_kit_installed` tells whether a P1P has the kit that makes it a
     P1S, with its fans. It is None for other models.
 
@@ -1559,10 +1562,10 @@ class PrinterState:
     heatbreak_fan_speed: int | None = None
     print_error: str | None = None
     errors: tuple[PrinterError, ...] = ()
-    extruders: tuple[Extruder, ...] = ()
-    nozzle_rack: tuple[RackSlot, ...] = ()
-    ams: tuple[Ams, ...] = ()
-    external_spools: tuple[ExternalSpool, ...] = ()
+    extruders: dict[ExtruderPosition, Extruder] = field(default_factory=dict)
+    nozzle_rack: dict[int, RackSlot] = field(default_factory=dict)
+    ams: dict[int, Ams] = field(default_factory=dict)
+    external_spools: dict[ExtruderPosition, ExternalSpool] = field(default_factory=dict)
     sd_card_present: bool | None = None
     timelapse_enabled: bool | None = None
     recording_enabled: bool | None = None
@@ -1576,35 +1579,17 @@ class PrinterState:
         None when no filament is loaded, or when the printer does not tell
         what is in the tray or on the spool that it comes from.
         """
-        source = next(
-            (
-                extruder.filament_source
-                for extruder in self.extruders
-                if extruder.position is position
-            ),
-            None,
-        )
+        extruder = self.extruders.get(position)
+        source = extruder.filament_source if extruder else None
         if source is None:
             return None
+        holder: ExternalSpool | AmsTray | None = None
         if source.external_spool is not None:
-            return next(
-                (
-                    spool.filament
-                    for spool in self.external_spools
-                    if spool.extruder is source.external_spool
-                ),
-                None,
-            )
-        return next(
-            (
-                tray.filament
-                for ams in self.ams
-                if ams.id == source.ams_id
-                for tray in ams.trays
-                if tray.id == source.tray_id
-            ),
-            None,
-        )
+            holder = self.external_spools.get(source.external_spool)
+        elif source.ams_id is not None and source.tray_id is not None:
+            ams = self.ams.get(source.ams_id)
+            holder = ams.trays.get(source.tray_id) if ams else None
+        return holder.filament if holder else None
 
     @classmethod
     def from_report(
@@ -1626,12 +1611,16 @@ class PrinterState:
         nozzles = _nozzles(report)
         extruders = _extruders(report, nozzles, model)
         active_source = next(
-            (extruder.filament_source for extruder in extruders if extruder.active),
+            (
+                extruder.filament_source
+                for extruder in extruders.values()
+                if extruder.active
+            ),
             _legacy_filament_source(report) if not extruders else None,
         )
         loaded = {
             extruder.filament_source: extruder.position
-            for extruder in extruders
+            for extruder in extruders.values()
             if extruder.filament_source is not None
         }
         if not extruders and active_source is not None:
@@ -1668,7 +1657,7 @@ class PrinterState:
             ams=_ams(report, active_source, loaded, ams_models or {}),
             # The spools of a printer that changes tools are in its built-in AMS.
             external_spools=(
-                ()
+                {}
                 if _changes_tools(report, model)
                 else _external_spools(report, active_source, loaded, len(extruders))
             ),
@@ -1720,9 +1709,8 @@ def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
 def ams_features(info: PrinterInfo, unit: Ams) -> AmsFeature:
     """Return what an AMS has: from its kind, and from the firmware of the printer."""
     # Older firmware only tells the kind of a unit with its version.
-    model = unit.model or next(
-        (module.model for module in info.ams if module.id == unit.id), None
-    )
+    module = info.ams.get(unit.id)
+    model = unit.model or (module.model if module else None)
     if model is None:
         return AmsFeature(0)
     features = _AMS_FEATURES[model]

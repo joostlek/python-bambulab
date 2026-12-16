@@ -219,14 +219,8 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
 
         It is known once `connect` returns.
         """
-        return next(
-            (
-                ams_features(self._info, unit)
-                for unit in self._state.ams
-                if unit.id == ams_id
-            ),
-            AmsFeature(0),
-        )
+        unit = self._state.ams.get(ams_id)
+        return AmsFeature(0) if unit is None else ams_features(self._info, unit)
 
     @property
     def camera_stream_url(self) -> str | None:
@@ -611,7 +605,11 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
             self._report,
             self._info.model,
             self._info.firmware_version,
-            {unit.id: unit.model for unit in self._info.ams if unit.model},
+            {
+                ams_id: unit.model
+                for ams_id, unit in self._info.ams.items()
+                if unit.model
+            },
         )
         if self._available and state == self._state and not info_changed:
             return

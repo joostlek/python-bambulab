@@ -73,15 +73,15 @@ def test_state_of_an_idle_printer() -> None:
         wifi_signal=-45,
         stage=PrintStage.IDLE,
         speed_percentage=100,
-        extruders=(
-            Extruder(
+        extruders={
+            ExtruderPosition.RIGHT: Extruder(
                 position=ExtruderPosition.RIGHT,
                 temperature=25,
                 target_temperature=0,
                 active=True,
                 nozzle=Nozzle(diameter=0.4),
             ),
-        ),
+        },
     )
 
 
@@ -105,8 +105,8 @@ def test_state_of_a_printer_without_chamber_sensor() -> None:
         wifi_signal=-58,
         stage=PrintStage.PRINTING,
         speed_percentage=124,
-        extruders=(
-            Extruder(
+        extruders={
+            ExtruderPosition.RIGHT: Extruder(
                 position=ExtruderPosition.RIGHT,
                 # The printer reports 219.90625.
                 temperature=220,
@@ -114,7 +114,7 @@ def test_state_of_a_printer_without_chamber_sensor() -> None:
                 active=True,
                 nozzle=Nozzle(diameter=0.4, type="stainless_steel"),
             ),
-        ),
+        },
     )
 
 
@@ -213,15 +213,15 @@ def test_info_of_a_printer_without_a_mainboard_module() -> None:
         model_name="H2D",
         firmware_version="01.01.01.00",
         hardware_version=None,
-        ams=(
-            AmsInfo(
+        ams={
+            0: AmsInfo(
                 id=0,
                 model=AmsModel.AMS_2_PRO,
                 serial="19C00A000000001",
                 firmware_version="02.00.19.47",
                 hardware_version="N3F05",
             ),
-        ),
+        },
     )
 
 
@@ -506,15 +506,15 @@ def test_ams() -> None:
     """The printer tells about its AMS units, and the filament in their trays."""
     state = PrinterState.from_report(AMS_REPORT)
 
-    assert state.ams == (
-        Ams(
+    assert state.ams == {
+        0: Ams(
             id=0,
             humidity_index=4,
             humidity=23,
             temperature=24.5,
-            trays=(
-                AmsTray(id=0),
-                AmsTray(
+            trays={
+                0: AmsTray(id=0),
+                1: AmsTray(
                     id=1,
                     filament=Filament(
                         type="PLA",
@@ -531,19 +531,19 @@ def test_ams() -> None:
                     state=TrayState.LOADED,
                     extruder=ExtruderPosition.RIGHT,
                 ),
-                AmsTray(
+                2: AmsTray(
                     id=2,
                     filament=Filament(type="PETG", preset_id="GFG99"),
                     state=TrayState.READY,
                 ),
-                AmsTray(
+                3: AmsTray(
                     id=3, filament=Filament(preset_id="GFL99"), state=TrayState.READY
                 ),
-            ),
+            },
         ),
-        Ams(id=1),
-    )
-    assert state.external_spools == (
+        1: Ams(id=1),
+    }
+    assert tuple(state.external_spools.values()) == (
         ExternalSpool(
             extruder=ExtruderPosition.RIGHT,
             # Nothing tells what remains of a spool without a tag.
@@ -601,9 +601,9 @@ def test_trays_that_hold_a_spool(
         }
     }
 
-    (ams,) = PrinterState.from_report(report).ams
+    ams = next(iter(PrinterState.from_report(report).ams.values()))
 
-    assert ams.trays == trays
+    assert tuple(ams.trays.values()) == trays
 
 
 def test_tray_before_the_first_one() -> None:
@@ -615,9 +615,9 @@ def test_tray_before_the_first_one() -> None:
         }
     }
 
-    (ams,) = PrinterState.from_report(report).ams
+    ams = PrinterState.from_report(report).ams[0]
 
-    assert ams.trays == (
+    assert tuple(ams.trays.values()) == (
         AmsTray(id=-1, filament=Filament(type="PLA"), state=TrayState.READY),
     )
 
@@ -660,9 +660,14 @@ def test_active_tray(
     )
 
     assert {
-        (unit.id, tray.id) for unit in state.ams for tray in unit.trays if tray.active
+        (unit.id, tray.id)
+        for unit in state.ams.values()
+        for tray in unit.trays.values()
+        if tray.active
     } == active
-    assert [spool.active for spool in state.external_spools] == [external_spool_active]
+    assert [spool.active for spool in state.external_spools.values()] == [
+        external_spool_active
+    ]
 
 
 @pytest.mark.parametrize(
@@ -673,8 +678,8 @@ def test_no_ams(report: dict[str, Any]) -> None:
     """A printer without an AMS has none."""
     state = PrinterState.from_report(report)
 
-    assert state.ams == ()  # pylint: disable=use-implicit-booleaness-not-comparison
-    assert state.external_spools == ()  # pylint: disable=use-implicit-booleaness-not-comparison
+    assert state.ams == {}  # pylint: disable=use-implicit-booleaness-not-comparison
+    assert state.external_spools == {}  # pylint: disable=use-implicit-booleaness-not-comparison
 
 
 @pytest.mark.parametrize(
@@ -741,7 +746,7 @@ def test_filament_color(color: Any, expected: str | None) -> None:
         {"vt_tray": {"tray_type": "PLA", "tray_color": color}}
     )
 
-    assert state.external_spools[0].filament == Filament(
+    assert state.external_spools[ExtruderPosition.RIGHT].filament == Filament(
         type="PLA", color=expected, colors=(expected,) if expected else ()
     )
 
@@ -767,7 +772,7 @@ def test_extruders_of_a_printer_with_a_nozzle_rack() -> None:
     """An H2C has two extruders, and a rack with the nozzles of the right one."""
     state = PrinterState.from_report(_report("h2c_status.json"), PrinterModel.H2C)
 
-    assert state.extruders == (
+    assert tuple(state.extruders.values()) == (
         Extruder(
             position=ExtruderPosition.RIGHT,
             temperature=27,
@@ -783,7 +788,7 @@ def test_extruders_of_a_printer_with_a_nozzle_rack() -> None:
             nozzle=Nozzle(diameter=0.4, type="HS01"),
         ),
     )
-    assert state.nozzle_rack == (
+    assert tuple(state.nozzle_rack.values()) == (
         RackSlot(number=1, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(3, 499837)),
         RackSlot(number=2, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(6, 77918)),
         RackSlot(number=3, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(2, 249280)),
@@ -791,13 +796,14 @@ def test_extruders_of_a_printer_with_a_nozzle_rack() -> None:
         RackSlot(number=5, state=RackSlotState.DOCKED, nozzle=_rack_nozzle(4, 40696)),
         RackSlot(number=6, state=RackSlotState.MOUNTED, nozzle=H2C_NOZZLE),
     )
-    assert state.external_spools == (
+    assert tuple(state.external_spools.values()) == (
         ExternalSpool(extruder=ExtruderPosition.RIGHT),
         ExternalSpool(extruder=ExtruderPosition.LEFT),
     )
     # Each unit can feed both extruders, through the filament switch.
     assert [
-        (unit.id, unit.model, unit.extruder, len(unit.trays)) for unit in state.ams
+        (unit.id, unit.model, unit.extruder, len(unit.trays))
+        for unit in state.ams.values()
     ] == [
         (0, AmsModel.AMS_2_PRO, None, 4),
         (1, AmsModel.AMS_2_PRO, None, 4),
@@ -818,7 +824,7 @@ def test_extruder_of_a_printer_without_a_nozzle_rack() -> None:
         nozzle_temperature_max=240,
     )
 
-    assert state.extruders == (
+    assert tuple(state.extruders.values()) == (
         Extruder(
             position=ExtruderPosition.RIGHT,
             temperature=15,
@@ -827,13 +833,13 @@ def test_extruder_of_a_printer_without_a_nozzle_rack() -> None:
             nozzle=Nozzle(diameter=0.4, type="HS01"),
         ),
     )
-    assert state.nozzle_rack == ()  # pylint: disable=use-implicit-booleaness-not-comparison
-    assert state.external_spools == (
+    assert state.nozzle_rack == {}  # pylint: disable=use-implicit-booleaness-not-comparison
+    assert tuple(state.external_spools.values()) == (
         ExternalSpool(
             extruder=ExtruderPosition.RIGHT, filament=filament, state=TrayState.READY
         ),
     )
-    assert [(unit.model, unit.extruder) for unit in state.ams] == [
+    assert [(unit.model, unit.extruder) for unit in state.ams.values()] == [
         (AmsModel.AMS_2_PRO, ExtruderPosition.RIGHT)
     ]
 
@@ -842,7 +848,7 @@ def test_extruders_that_only_report_their_temperature() -> None:
     """The temperature of an extruder and its target come as one number."""
     state = PrinterState.from_report(_report("h2d_status.json"), PrinterModel.H2D)
 
-    assert state.extruders == (
+    assert tuple(state.extruders.values()) == (
         Extruder(
             position=ExtruderPosition.RIGHT,
             temperature=245,
@@ -851,7 +857,7 @@ def test_extruders_that_only_report_their_temperature() -> None:
         ),
         Extruder(position=ExtruderPosition.LEFT, temperature=47, target_temperature=0),
     )
-    assert state.nozzle_rack == ()  # pylint: disable=use-implicit-booleaness-not-comparison
+    assert state.nozzle_rack == {}  # pylint: disable=use-implicit-booleaness-not-comparison
 
 
 @pytest.mark.parametrize(
@@ -953,7 +959,7 @@ def test_extruder_of_a_printer_that_only_reports_its_nozzle(
     report: dict[str, Any], extruders: tuple[Extruder, ...]
 ) -> None:
     """A printer that does not report its extruders has one."""
-    assert PrinterState.from_report(report).extruders == extruders
+    assert tuple(PrinterState.from_report(report).extruders.values()) == extruders
 
 
 @pytest.mark.parametrize(
@@ -969,7 +975,7 @@ def test_active_extruder(state: int, active: list[bool]) -> None:
     """The printer tells which extruder prints."""
     report = {"device": {"extruder": {"info": [{"id": 1}, {"id": 0}], "state": state}}}
 
-    extruders = PrinterState.from_report(report).extruders
+    extruders = PrinterState.from_report(report).extruders.values()
 
     assert [extruder.position for extruder in extruders] == list(ExtruderPosition)
     assert [extruder.active for extruder in extruders] == active
@@ -994,7 +1000,7 @@ def test_filament_source(snow: Any, source: FilamentSource | None) -> None:
         {"device": {"extruder": {"info": [{"id": 0, "snow": snow}], "state": 1}}}
     )
 
-    assert state.extruders[0].filament_source == source
+    assert state.extruders[ExtruderPosition.RIGHT].filament_source == source
 
 
 PLA = Filament(type="PLA")
@@ -1019,6 +1025,7 @@ PETG = Filament(type="PETG")
             id="external_spool_that_is_not_reported",
         ),
         pytest.param(None, None, id="nothing_loaded"),
+        pytest.param(FilamentSource(), None, id="source_that_is_not_known"),
     ],
 )
 def test_loaded_filament(
@@ -1026,11 +1033,17 @@ def test_loaded_filament(
 ) -> None:
     """The state tells which filament is loaded in an extruder."""
     state = PrinterState(
-        extruders=(Extruder(position=ExtruderPosition.RIGHT, filament_source=source),),
-        ams=(Ams(id=1, trays=(AmsTray(id=2, filament=PLA),)),),
-        external_spools=(
-            ExternalSpool(extruder=ExtruderPosition.RIGHT, filament=PETG),
-        ),
+        extruders={
+            ExtruderPosition.RIGHT: Extruder(
+                position=ExtruderPosition.RIGHT, filament_source=source
+            )
+        },
+        ams={1: Ams(id=1, trays={2: AmsTray(id=2, filament=PLA)})},
+        external_spools={
+            ExtruderPosition.RIGHT: ExternalSpool(
+                extruder=ExtruderPosition.RIGHT, filament=PETG
+            )
+        },
     )
 
     assert state.loaded_filament(ExtruderPosition.RIGHT) == filament
@@ -1057,7 +1070,10 @@ def test_active_tray_of_a_printer_with_two_extruders() -> None:
     )
 
     assert {
-        (unit.id, tray.id) for unit in state.ams for tray in unit.trays if tray.active
+        (unit.id, tray.id)
+        for unit in state.ams.values()
+        for tray in unit.trays.values()
+        if tray.active
     } == {(1, 3)}
 
 
@@ -1080,7 +1096,7 @@ def test_active_external_spool() -> None:
         }
     )
 
-    assert state.external_spools == (
+    assert tuple(state.external_spools.values()) == (
         ExternalSpool(
             extruder=ExtruderPosition.RIGHT,
             filament=Filament(type="PLA"),
@@ -1181,7 +1197,7 @@ def _rack_report(nozzle: Any, holder: Any = None) -> dict[str, Any]:
 )
 def test_nozzle_rack(report: dict[str, Any], states: list[str]) -> None:
     """A slot of the rack holds its nozzle, lent it to the extruder, or is empty."""
-    rack = PrinterState.from_report(report).nozzle_rack
+    rack = PrinterState.from_report(report).nozzle_rack.values()
 
     assert [slot.number for slot in rack] == list(range(1, len(states) + 1))
     assert [slot.state for slot in rack] == states
@@ -1285,7 +1301,7 @@ def test_nozzle(entry: dict[str, Any], nozzle: Nozzle) -> None:
         }
     )
 
-    assert state.extruders[0].nozzle == nozzle
+    assert state.extruders[ExtruderPosition.RIGHT].nozzle == nozzle
 
 
 @pytest.mark.parametrize(
@@ -1313,7 +1329,7 @@ def test_ams_kind_and_drying(unit: dict[str, Any], expected: Ams) -> None:
     """An AMS tells its kind, its extruder, and how long it still dries filament."""
     state = PrinterState.from_report({"ams": {"ams": [{"id": "0", **unit}]}})
 
-    assert state.ams == (expected,)
+    assert state.ams == {0: expected}
 
 
 def test_info_of_the_ams_units() -> None:
@@ -1330,23 +1346,23 @@ def test_info_of_the_ams_units() -> None:
         ],
     )
 
-    assert info.ams == (
-        AmsInfo(
+    assert info.ams == {
+        0: AmsInfo(
             id=0,
             model=AmsModel.AMS,
             serial="A",
             firmware_version="00.00.06.49",
             hardware_version="AMS08",
         ),
-        AmsInfo(id=1, model=AmsModel.AMS_LITE, hardware_version="AMS_F102"),
-        AmsInfo(
+        1: AmsInfo(id=1, model=AmsModel.AMS_LITE, hardware_version="AMS_F102"),
+        128: AmsInfo(
             id=128,
             model=AmsModel.AMS_HT,
             serial="B",
             firmware_version="03.00.00.10",
             hardware_version="N3S05",
         ),
-    )
+    }
 
 
 @pytest.mark.parametrize(
@@ -1365,17 +1381,17 @@ def test_info_of_the_ams_units() -> None:
     [
         pytest.param(
             lambda spool: {"ams": {"ams": [{"id": "0", "tray": [spool]}]}},
-            lambda state: state.ams[0].trays[0].filament,
+            lambda state: state.ams[0].trays[255].filament,
             id="ams",
         ),
         pytest.param(
             lambda spool: {"vt_tray": spool},
-            lambda state: state.external_spools[0].filament,
+            lambda state: state.external_spools[ExtruderPosition.RIGHT].filament,
             id="vt_tray",
         ),
         pytest.param(
             lambda spool: {"vir_slot": [spool]},
-            lambda state: state.external_spools[0].filament,
+            lambda state: state.external_spools[ExtruderPosition.RIGHT].filament,
             id="vir_slot",
         ),
     ],
@@ -1454,7 +1470,7 @@ def test_external_spools(
     report: dict[str, Any], spools: tuple[ExternalSpool, ...]
 ) -> None:
     """A printer reports its external spools in one of two ways."""
-    assert PrinterState.from_report(report).external_spools == spools
+    assert tuple(PrinterState.from_report(report).external_spools.values()) == spools
 
 
 def test_trays_loaded_in_two_extruders() -> None:
@@ -1489,8 +1505,8 @@ def test_trays_loaded_in_two_extruders() -> None:
 
     assert [
         (unit.id, tray.id, tray.state, tray.extruder, tray.active)
-        for unit in state.ams
-        for tray in unit.trays
+        for unit in state.ams.values()
+        for tray in unit.trays.values()
     ] == [
         (0, 0, TrayState.READY, None, False),
         (0, 1, TrayState.LOADED, ExtruderPosition.RIGHT, False),
@@ -1515,8 +1531,11 @@ def test_ams_of_printers_with_a_tool_changer() -> None:
         SERIAL, [{"name": "n10a/32", "sn": "10A0000000001"}, {"name": "n11a/36"}]
     )
 
-    assert [unit.model for unit in state.ams] == [AmsModel.AMS_3H, AmsModel.AMS_3P]
-    assert [(unit.id, unit.model) for unit in info.ams] == [
+    assert [unit.model for unit in state.ams.values()] == [
+        AmsModel.AMS_3H,
+        AmsModel.AMS_3P,
+    ]
+    assert [(unit.id, unit.model) for unit in info.ams.values()] == [
         (32, AmsModel.AMS_3H),
         (36, AmsModel.AMS_3P),
     ]
@@ -1538,7 +1557,7 @@ def test_info_of_a_built_in_ams(
     """The module of a built-in AMS does not always tell the id of the unit."""
     info = PrinterInfo.from_modules(SERIAL, [module])
 
-    assert [(unit.id, unit.model) for unit in info.ams] == expected
+    assert [(unit.id, unit.model) for unit in info.ams.values()] == expected
 
 
 def _tool_changer_report(
@@ -1588,7 +1607,7 @@ def test_tool_fed_from_another_source_than_the_last_one() -> None:
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    assert state.ams[0].trays[0].filament == Filament(type="PLA")
+    assert state.ams[32].trays[0].filament == Filament(type="PLA")
 
 
 @pytest.mark.parametrize(
@@ -1606,7 +1625,7 @@ def test_nozzle_rack_that_is_not_reported(
     """A printer that changes tools has its rack, also when it does not report it."""
     report = {"device": {"nozzle": {"info": [{"id": 0, "addr_id": 0}]}}}
 
-    rack = PrinterState.from_report(report, model).nozzle_rack
+    rack = PrinterState.from_report(report, model).nozzle_rack.values()
 
     assert [slot.state for slot in rack] == states
 
@@ -1641,13 +1660,13 @@ def test_external_spools_of_a_printer_with_a_tool_changer(
         _tool_changer_report(snow, *spools), PrinterModel.H3C
     )
 
-    (unit,) = state.ams
+    unit = state.ams[32]
     assert not state.external_spools
     assert len(unit.trays) == 9
     assert {
-        tray.id: tray.filament.type for tray in unit.trays if tray.filament
+        tray.id: tray.filament.type for tray in unit.trays.values() if tray.filament
     } == filaments
-    assert [tray.id for tray in unit.trays if tray.state == "loaded"] == loaded
+    assert [tray.id for tray in unit.trays.values() if tray.state == "loaded"] == loaded
     assert unit.drying_remaining_minutes == 45
 
 
@@ -1658,13 +1677,13 @@ def test_parked_tool_that_the_extruder_still_names() -> None:
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    assert state.extruders[0].nozzle is None
-    assert state.nozzle_rack[0].state is RackSlotState.DOCKED
+    assert state.extruders[ExtruderPosition.RIGHT].nozzle is None
+    assert state.nozzle_rack[1].state is RackSlotState.DOCKED
 
 
 def test_nozzle_rack_of_a_tool_changer_of_an_unknown_model() -> None:
     """The built-in AMS tells that a printer has a rack, also without its model."""
-    rack = PrinterState.from_report(_tool_changer_report(0x2000)).nozzle_rack
+    rack = PrinterState.from_report(_tool_changer_report(0x2000)).nozzle_rack.values()
 
     assert [slot.state for slot in rack] == ["mounted"] + ["empty"] * 5
 
@@ -1684,7 +1703,7 @@ def test_last_tool_mounted_on_a_tool_changer_of_an_unknown_model(
         *({"id": 16 + tool, "type": "HS01"} for tool in range(8)),
     ]
 
-    rack = PrinterState.from_report(report).nozzle_rack
+    rack = tuple(PrinterState.from_report(report).nozzle_rack.values())
 
     assert len(rack) == slots
     assert [slot.state for slot in rack[:8]] == ["docked"] * 8
@@ -1701,10 +1720,10 @@ def test_mounted_tool_while_the_extruder_names_a_parked_one() -> None:
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is not None
     assert extruder.nozzle.type == "HS01"
-    assert extruder.nozzle == state.nozzle_rack[0].nozzle
+    assert extruder.nozzle == state.nozzle_rack[1].nozzle
     assert extruder.filament_source == FilamentSource(ams_id=32, tray_id=0)
 
 
@@ -1717,7 +1736,7 @@ def test_tool_changer_that_does_not_report_its_ams() -> None:
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is None
     assert extruder.filament_source is None
     assert not state.external_spools
@@ -1733,7 +1752,7 @@ def test_mounted_tool_of_a_tool_changer_that_does_not_report_its_ams(
 
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is not None
     assert extruder.filament_source is None
     assert not state.ams
@@ -1762,14 +1781,14 @@ def test_tool_changer_without_a_tool_on_the_toolhead(nozzle: dict[str, Any]) -> 
     }
     state = PrinterState.from_report(report, PrinterModel.H3C)
 
-    (extruder,) = state.extruders
+    extruder = state.extruders[ExtruderPosition.RIGHT]
     assert extruder.nozzle is None
     assert extruder.filament_source is None
-    (unit,) = state.ams
+    unit = state.ams[32]
     assert unit.trays[0] == AmsTray(
         id=0, filament=Filament(type="PLA"), state=TrayState.READY
     )
-    assert state.nozzle_rack[0].state is RackSlotState.DOCKED
+    assert state.nozzle_rack[1].state is RackSlotState.DOCKED
     # A zone keeps the time of the last time it dried.
     assert unit.drying_remaining_minutes == 0
 
@@ -1778,7 +1797,7 @@ def test_info_of_an_ams_without_a_serial() -> None:
     """An AMS that the printer did not identify yet has no serial number."""
     info = PrinterInfo.from_modules(SERIAL, [{"name": "n3f/0", "sn": "N/A"}])
 
-    assert info.ams == (AmsInfo(id=0, model=AmsModel.AMS_2_PRO),)
+    assert info.ams == {0: AmsInfo(id=0, model=AmsModel.AMS_2_PRO)}
 
 
 def test_ams_lite_of_an_a2l() -> None:
@@ -1787,9 +1806,9 @@ def test_ams_lite_of_an_a2l() -> None:
         {"ams": {"ams": [{"id": "16", "info": "30001005", "humidity": "5"}]}}
     )
 
-    assert state.ams == (
-        Ams(id=16, model=AmsModel.AMS_LITE, extruder=ExtruderPosition.RIGHT),
-    )
+    assert state.ams == {
+        16: Ams(id=16, model=AmsModel.AMS_LITE, extruder=ExtruderPosition.RIGHT),
+    }
 
 
 def test_ams_without_a_kind_in_the_status() -> None:
@@ -1808,16 +1827,16 @@ def test_ams_without_a_kind_in_the_status() -> None:
         report, ams_models={0: AmsModel.AMS_LITE, 1: AmsModel.AMS}
     )
 
-    assert state.ams == (
-        Ams(id=0, model=AmsModel.AMS_LITE),
-        Ams(
+    assert state.ams == {
+        0: Ams(id=0, model=AmsModel.AMS_LITE),
+        1: Ams(
             id=1,
             model=AmsModel.AMS_2_PRO,
             extruder=ExtruderPosition.RIGHT,
             temperature=24.5,
         ),
-        Ams(id=2, temperature=24.5),
-    )
+        2: Ams(id=2, temperature=24.5),
+    }
     assert state.ams[0].label == "AMS Lite"
 
 
@@ -1827,7 +1846,7 @@ def test_ams_features_without_a_kind_in_the_status() -> None:
         serial=SERIAL,
         model=PrinterModel.X1C,
         firmware_version="01.08.02.00",
-        ams=(AmsInfo(id=0, model=AmsModel.AMS),),
+        ams={0: AmsInfo(id=0, model=AmsModel.AMS)},
     )
 
     assert ams_features(info, Ams(id=0)) == AmsFeature.TEMPERATURE
@@ -1996,9 +2015,9 @@ def test_values_an_ams_does_not_measure() -> None:
         }
     )
 
-    assert state.ams == (
-        Ams(id=0, model=AmsModel.AMS_LITE, extruder=ExtruderPosition.RIGHT),
-        Ams(
+    assert state.ams == {
+        0: Ams(id=0, model=AmsModel.AMS_LITE, extruder=ExtruderPosition.RIGHT),
+        1: Ams(
             id=1,
             model=AmsModel.AMS_2_PRO,
             extruder=ExtruderPosition.RIGHT,
@@ -2007,7 +2026,7 @@ def test_values_an_ams_does_not_measure() -> None:
             temperature=0.0,
             drying_remaining_minutes=0,
         ),
-    )
+    }
 
 
 AMS_SENSORS = AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
