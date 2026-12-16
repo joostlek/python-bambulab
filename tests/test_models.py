@@ -1492,6 +1492,18 @@ def test_ams_kind_and_drying(unit: dict[str, Any], expected: Ams) -> None:
     assert state.ams == {0: expected}
 
 
+@pytest.mark.parametrize(
+    ("minutes", "drying"),
+    [(90, True), (0, False), (None, None)],
+)
+def test_ams_drying(
+    minutes: int | None,
+    drying: bool | None,  # noqa: FBT001
+) -> None:
+    """An AMS dries its filament while it has minutes of drying left."""
+    assert Ams(id=0, drying_remaining_minutes=minutes).drying is drying
+
+
 def test_info_of_the_ams_units() -> None:
     """The printer reports each AMS as a module, with a name that tells its kind."""
     info = PrinterInfo.from_modules(

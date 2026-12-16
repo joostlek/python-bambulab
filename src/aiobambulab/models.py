@@ -664,6 +664,13 @@ class Ams:
         """
         return _ams_label(self.id, self.model)
 
+    @property
+    def drying(self) -> bool | None:
+        """Return whether the unit dries its filament, None when it does not tell."""
+        if self.drying_remaining_minutes is None:
+            return None
+        return self.drying_remaining_minutes > 0
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ExternalSpool:
