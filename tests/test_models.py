@@ -1792,17 +1792,33 @@ def test_ams_lite_of_an_a2l() -> None:
     )
 
 
-def test_ams_features_without_a_kind_in_the_status() -> None:
+def test_ams_without_a_kind_in_the_status() -> None:
     """Older firmware only tells the kind of an AMS with its version."""
-    info = PrinterInfo(
-        serial=SERIAL,
-        model=PrinterModel.X1C,
-        firmware_version="01.08.02.00",
-        ams=(AmsInfo(id=0, model=AmsModel.AMS),),
+    report = {
+        "ams": {
+            "ams": [
+                {"id": "0", "humidity": "4", "temp": "24.5"},
+                {"id": "1", "info": "1003", "temp": "24.5"},
+                {"id": "2", "temp": "24.5"},
+            ]
+        }
+    }
+
+    state = PrinterState.from_report(
+        report, ams_models={0: AmsModel.AMS_LITE, 1: AmsModel.AMS}
     )
 
-    assert ams_features(info, Ams(id=0)) == AmsFeature.TEMPERATURE
-    assert ams_features(info, Ams(id=1)) == AmsFeature(0)
+    assert state.ams == (
+        Ams(id=0, model=AmsModel.AMS_LITE),
+        Ams(
+            id=1,
+            model=AmsModel.AMS_2_PRO,
+            extruder=ExtruderPosition.RIGHT,
+            temperature=24.5,
+        ),
+        Ams(id=2, temperature=24.5),
+    )
+    assert state.ams[0].label == "AMS Lite"
 
 
 def test_features_of_every_model() -> None:

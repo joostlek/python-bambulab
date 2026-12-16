@@ -12,7 +12,9 @@ import aiomqtt
 import pytest
 
 from aiobambulab import (
+    Ams,
     AmsFeature,
+    AmsModel,
     AmsTray,
     BambuLabAuthenticationError,
     BambuLabCertificateError,
@@ -1090,3 +1092,23 @@ async def test_features(printer: FakePrinter, client: BambuLabClient) -> None:
     )
     assert client.ams_features(0) == AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
     assert client.ams_features(1) == AmsFeature(0)
+
+
+async def test_ams_kind_from_the_version(
+    printer: FakePrinter, client: BambuLabClient
+) -> None:
+    """Older firmware only tells the kind of an AMS with its version."""
+    version = load_fixture("p1s_version.json")
+    version["info"]["module"].append(
+        {"name": "ams_f1/0", "sw_ver": "00.00.07.89", "hw_ver": "AMS_F102", "sn": "A"}
+    )
+    status = load_fixture("p1s_status.json")
+    status["print"]["ams"] = {"ams": [{"id": "0"}]}
+    printer.version = version
+    printer.status = status
+
+    await client.connect()
+
+    assert client.state.ams == (Ams(id=0, model=AmsModel.AMS_LITE),)
+    assert client.state.ams[0].label == "AMS Lite"
+    assert client.ams_features(0) == AmsFeature(0)
