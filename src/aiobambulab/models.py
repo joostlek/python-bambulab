@@ -1719,9 +1719,13 @@ def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
 
 def ams_features(info: PrinterInfo, unit: Ams) -> AmsFeature:
     """Return what an AMS has: from its kind, and from the firmware of the printer."""
-    if unit.model is None:
+    # Older firmware only tells the kind of a unit with its version.
+    model = unit.model or next(
+        (module.model for module in info.ams if module.id == unit.id), None
+    )
+    if model is None:
         return AmsFeature(0)
-    features = _AMS_FEATURES[unit.model]
+    features = _AMS_FEATURES[model]
     thresholds = () if info.model is None else _AMS_FIRMWARE.get(info.model, ())
     for first, added in thresholds:
         if first is None or not _at_least(info.firmware_version, first):

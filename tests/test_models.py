@@ -1821,6 +1821,19 @@ def test_ams_without_a_kind_in_the_status() -> None:
     assert state.ams[0].label == "AMS Lite"
 
 
+def test_ams_features_without_a_kind_in_the_status() -> None:
+    """Older firmware only tells the kind of an AMS with its version."""
+    info = PrinterInfo(
+        serial=SERIAL,
+        model=PrinterModel.X1C,
+        firmware_version="01.08.02.00",
+        ams=(AmsInfo(id=0, model=AmsModel.AMS),),
+    )
+
+    assert ams_features(info, Ams(id=0)) == AmsFeature.TEMPERATURE
+    assert ams_features(info, Ams(id=1)) == AmsFeature(0)
+
+
 def test_features_of_every_model() -> None:
     """Each model tells what it has, and has one kind of access to its camera."""
     for model in PrinterModel:
