@@ -167,6 +167,28 @@ class NozzleFlow(StrEnum):
     E3D_HIGH = "e3d_high"
 
 
+class NozzleModel(StrEnum):
+    """A nozzle, by its flow and its diameter in mm.
+
+    Only a standard and a high flow nozzle come in every diameter.
+    """
+
+    STANDARD_0_2 = "standard_0_2"
+    STANDARD_0_4 = "standard_0_4"
+    STANDARD_0_6 = "standard_0_6"
+    STANDARD_0_8 = "standard_0_8"
+    HIGH_0_2 = "high_0_2"
+    HIGH_0_4 = "high_0_4"
+    HIGH_0_6 = "high_0_6"
+    HIGH_0_8 = "high_0_8"
+    TPU_HIGH_0_4 = "tpu_high_0_4"
+    TPU_HIGH_0_6 = "tpu_high_0_6"
+    TPU_285_0_4 = "tpu_285_0_4"
+    TPU_285_0_6 = "tpu_285_0_6"
+    E3D_HIGH_0_4 = "e3d_high_0_4"
+    E3D_HIGH_0_6 = "e3d_high_0_6"
+
+
 _PRODUCT_NAME_PREFIX: Final = "Bambu Lab "
 
 # Product names that differ from the name of the model.
@@ -719,6 +741,14 @@ class Nozzle:
         if (code := self._code) is None or code[0] != "H":
             return None
         return _NOZZLE_FLOWS.get(code[1])
+
+    @property
+    def model(self) -> NozzleModel | None:
+        """Return the nozzle by its flow and its diameter, if it is a known one."""
+        if (flow := self.flow) is None or self.diameter is None:
+            return None
+        key = f"{flow}_{self.diameter}".replace(".", "_")
+        return NozzleModel(key) if key in NozzleModel else None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
