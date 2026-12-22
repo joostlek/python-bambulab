@@ -108,6 +108,7 @@ class AmsFeature(IntFlag):
     HUMIDITY = auto()
     TEMPERATURE = auto()
     DRYING = auto()
+    ZONES = auto()
 
 
 class ExtruderPosition(StrEnum):
@@ -231,15 +232,15 @@ _FIRMWARE: Final[dict[PrinterModel, tuple[tuple[str, PrinterFeature], ...]]] = {
 _AMS_SENSORS: Final = AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
 _AMS_ALL: Final = _AMS_SENSORS | AmsFeature.DRYING
 
-# The AMS 3H and the AMS 3P measure each of their zones apart, which this
-# library does not read yet.
+# The AMS 3H and the AMS 3P measure each of their zones apart, and nothing for
+# the unit as a whole.
 _AMS_FEATURES: Final[dict[AmsModel, AmsFeature]] = {
     AmsModel.AMS: _AMS_SENSORS,
     AmsModel.AMS_LITE: AmsFeature(0),
     AmsModel.AMS_2_PRO: _AMS_ALL,
     AmsModel.AMS_HT: _AMS_ALL,
-    AmsModel.AMS_3H: AmsFeature.DRYING,
-    AmsModel.AMS_3P: AmsFeature(0),
+    AmsModel.AMS_3H: AmsFeature.DRYING | AmsFeature.ZONES,
+    AmsModel.AMS_3P: AmsFeature.ZONES,
 }
 
 # The first firmware of a printer that reports these for its AMS units. None
@@ -633,6 +634,21 @@ class AmsTray:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class AmsZone:
+    """A part of an AMS that is closed off from the rest, with its own sensors.
+
+    The humidity is told the same way as for a whole unit. The trays are the
+    ones that are in the zone, by their id.
+    """
+
+    id: int
+    humidity_index: int | None = None
+    humidity: int | None = None
+    temperature: float | None = None
+    tray_ids: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Ams:
     """An AMS: the unit that feeds filament to the printer.
 
@@ -653,6 +669,7 @@ class Ams:
     temperature: float | None = None
     drying_remaining_minutes: int | None = None
     trays: dict[int, AmsTray] = field(default_factory=dict)
+    zones: dict[int, AmsZone] = field(default_factory=dict)
 
     @property
     def label(self) -> str | None:
@@ -1331,6 +1348,27 @@ def _drying_minutes(unit: dict[str, Any]) -> int | None:
     return max(times, default=None)
 
 
+def _ams_zones(unit: dict[str, Any]) -> dict[int, AmsZone]:
+    """Return the zones of an AMS, by their id."""
+    zones = {}
+    for zone in _entries(unit.get("zone_info")):
+        if (zone_id := _as_int(zone.get("zone_id"))) is None:
+            continue
+        slots = zone.get("zone_slots")
+        zones[zone_id] = AmsZone(
+            id=zone_id,
+            humidity_index=_in_range(_as_int(zone.get("humidity")), 1, 5),
+            humidity=_in_range(_as_int(zone.get("humidity_raw")), 0, 100),
+            temperature=_as_float(zone.get("temp")),
+            tray_ids=tuple(
+                tray_id
+                for slot in (slots if isinstance(slots, list) else ())
+                if (tray_id := _as_int(slot)) is not None
+            ),
+        )
+    return zones
+
+
 def _ams_tray(
     ams_id: int,
     tray_id: int,
@@ -1409,6 +1447,7 @@ def _ams(
                 tray_id: _ams_tray(ams_id, tray_id, filament, active, loaded)
                 for tray_id, filament in filaments.items()
             },
+            zones=_ams_zones(unit) if AmsFeature.ZONES in features else {},
         )
     return result
 

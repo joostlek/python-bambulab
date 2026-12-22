@@ -16,6 +16,7 @@ from aiobambulab import (
     AmsFeature,
     AmsModel,
     AmsTray,
+    AmsZone,
     BambuLabAuthenticationError,
     BambuLabCertificateError,
     BambuLabClient,
@@ -980,6 +981,27 @@ async def test_set_fan_speed(  # noqa: PLR0917
     await wait_for(lambda: getattr(client.state, attribute) == reported)
 
     assert printer.requests[2]["print"]["param"] == gcode
+
+
+async def test_update_of_one_zone(printer: FakePrinter, client: BambuLabClient) -> None:
+    """The other zones of an AMS stay known when the printer reports one of them."""
+    zones = [
+        {"zone_id": 0, "zone_slots": [5, 7], "temp": "16.7"},
+        {"zone_id": 1, "zone_slots": [0, 1], "temp": "16.2"},
+    ]
+    unit = {"id": "32", "info": "240002006", "zone_info": zones}
+    assert printer.status is not None
+    printer.status["print"]["ams"] = {"ams": [unit]}
+    await client.connect()
+
+    update = {"id": "32", "zone_info": [{"zone_id": 1, "temp": "30.0"}]}
+    printer.push(status(ams={"ams": [update]}))
+    await wait_for(lambda: client.state.ams[32].zones[1].temperature == 30)
+
+    assert client.state.ams[32].zones == {
+        0: AmsZone(id=0, temperature=16.7, tray_ids=(5, 7)),
+        1: AmsZone(id=1, temperature=30, tray_ids=(0, 1)),
+    }
 
 
 @pytest.mark.parametrize("percentage", [-1, 101])
