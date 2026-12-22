@@ -125,7 +125,35 @@ def test_state_of_a_printer_that_reports_the_chamber_as_a_device() -> None:
 
     assert state.print_state is PrintState.PAUSED
     assert state.chamber_temperature == 35
+    assert state.chamber_target_temperature == 35
     assert state.chamber_light_on is True
+
+
+@pytest.mark.parametrize(
+    ("model", "packed", "temperature", "target"),
+    [
+        (PrinterModel.H2S, 60 << 16 | 58, 58, 60),
+        (PrinterModel.H2C, 20, 20, 0),
+        # This one has a sensor, and nothing to heat its chamber with.
+        (PrinterModel.P2S, 40 << 16 | 18, 18, None),
+        (PrinterModel.X1E, None, None, None),
+        (PrinterModel.H2S, -1, None, None),
+        (None, 60 << 16 | 58, 58, 60),
+    ],
+)
+def test_chamber_target_temperature(
+    model: PrinterModel | None,
+    packed: int | None,
+    temperature: int | None,
+    target: int | None,
+) -> None:
+    """The temperature a chamber is set to is known for a printer that heats it."""
+    state = PrinterState.from_report(
+        {"device": {"ctc": {"info": {"temp": packed}}}}, model
+    )
+
+    assert state.chamber_temperature == temperature
+    assert state.chamber_target_temperature == target
 
 
 def test_state_without_a_known_model_keeps_the_chamber_temperature() -> None:
@@ -2054,9 +2082,17 @@ CLOSED = (
             FANS | PrinterFeature.CAMERA_IMAGES,
         ),
         (PrinterModel.P1S, {}, FANS | PrinterFeature.CAMERA_IMAGES),
-        (PrinterModel.H2D, {}, CLOSED | PrinterFeature.TOP_COVER_SENSOR),
+        (
+            PrinterModel.H2D,
+            {},
+            CLOSED | PrinterFeature.TOP_COVER_SENSOR | PrinterFeature.CHAMBER_HEATING,
+        ),
         (PrinterModel.P2S, {}, CLOSED),
-        (PrinterModel.H3C, {}, CLOSED | PrinterFeature.TOOL_CHANGER),
+        (
+            PrinterModel.H3C,
+            {},
+            CLOSED | PrinterFeature.TOOL_CHANGER | PrinterFeature.CHAMBER_HEATING,
+        ),
         (PrinterModel.P3C, {}, CLOSED | PrinterFeature.TOOL_CHANGER),
         (None, {"home_flag": 0x04000000}, PrinterFeature(0)),
     ],

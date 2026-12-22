@@ -50,6 +50,7 @@ class PrinterFeature(IntFlag):
     DOOR_SENSOR = auto()
     TOP_COVER_SENSOR = auto()
     TOOL_CHANGER = auto()
+    CHAMBER_HEATING = auto()
 
 
 class PrintState(StrEnum):
@@ -197,6 +198,7 @@ _MODEL_ALIASES: Final = {"X1-Carbon": PrinterModel.X1C}
 
 _FANS: Final = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
 _CHAMBER: Final = _FANS | PrinterFeature.CHAMBER_TEMPERATURE
+_HEATED_CHAMBER: Final = _CHAMBER | PrinterFeature.CHAMBER_HEATING
 _DOOR: Final = PrinterFeature.DOOR_SENSOR
 _DOOR_AND_COVER: Final = _DOOR | PrinterFeature.TOP_COVER_SENSOR
 
@@ -204,12 +206,17 @@ _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
     PrinterModel.A1: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.A1_MINI: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.A2L: PrinterFeature.CAMERA_IMAGES,
-    PrinterModel.H2C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
-    PrinterModel.H2D: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
-    PrinterModel.H2D_PRO: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
-    PrinterModel.H2S: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
+    PrinterModel.H2C: _HEATED_CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
+    PrinterModel.H2D: _HEATED_CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
+    PrinterModel.H2D_PRO: _HEATED_CHAMBER
+    | PrinterFeature.CAMERA_STREAM
+    | _DOOR_AND_COVER,
+    PrinterModel.H2S: _HEATED_CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR_AND_COVER,
     PrinterModel.H3C: (
-        _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR | PrinterFeature.TOOL_CHANGER
+        _HEATED_CHAMBER
+        | PrinterFeature.CAMERA_STREAM
+        | _DOOR
+        | PrinterFeature.TOOL_CHANGER
     ),
     PrinterModel.P1P: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P1S: _FANS | PrinterFeature.CAMERA_IMAGES,
@@ -218,8 +225,8 @@ _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
         _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR | PrinterFeature.TOOL_CHANGER
     ),
     PrinterModel.X1C: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
-    PrinterModel.X1E: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
-    PrinterModel.X2D: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.X1E: _HEATED_CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
+    PrinterModel.X2D: _HEATED_CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
 }
 
 # The first firmware of a printer that reports these.
@@ -1493,15 +1500,29 @@ def _chamber_temperature(
         return None
     if (temperature := _as_degrees(report.get("chamber_temper"))) is not None:
         return temperature
-    # Newer firmware reports the chamber as a device. The low 16 bits hold
-    # the current temperature, the high 16 bits hold the target.
-    try:
-        packed = report["device"]["ctc"]["info"]["temp"]
-    except (KeyError, TypeError):
+    packed = _packed_chamber_temperature(report)
+    return None if packed is None else packed & 0xFFFF
+
+
+def _packed_chamber_temperature(report: dict[str, Any]) -> int | None:
+    """Return both temperatures of the chamber, the way newer firmware reports them.
+
+    The low 16 bits hold the current temperature, the high 16 bits hold the
+    target.
+    """
+    info = _device(report, "ctc").get("info")
+    packed = _as_int(info.get("temp")) if isinstance(info, dict) else None
+    return packed if packed is not None and packed >= 0 else None
+
+
+def _chamber_target_temperature(
+    report: dict[str, Any], model: PrinterModel | None
+) -> int | None:
+    """Return the temperature the chamber is set to, if the printer heats it."""
+    if model is not None and PrinterFeature.CHAMBER_HEATING not in _FEATURES[model]:
         return None
-    if (value := _as_int(packed)) is None:
-        return None
-    return value & 0xFFFF
+    packed = _packed_chamber_temperature(report)
+    return None if packed is None else packed >> 16 & 0xFFFF
 
 
 def _chamber_light_on(report: dict[str, Any]) -> bool | None:
@@ -1596,6 +1617,9 @@ class PrinterState:
     printer that has one only serves it on the network when that is turned on
     on the printer.
 
+    `chamber_target_temperature` is 0 when nothing heats the chamber, and None
+    for a printer that cannot heat it.
+
     The speed of a fan is a percentage. `print_error` is the code of what went
     wrong with the print job, and `errors` are the problems the printer has.
 
@@ -1621,6 +1645,7 @@ class PrinterState:
     bed_temperature: int | None = None
     bed_target_temperature: int | None = None
     chamber_temperature: int | None = None
+    chamber_target_temperature: int | None = None
     speed_profile: SpeedProfile | None = None
     chamber_light_on: bool | None = None
     wifi_signal: int | None = None
@@ -1709,6 +1734,7 @@ class PrinterState:
             bed_temperature=_as_degrees(report.get("bed_temper")),
             bed_target_temperature=_as_degrees(report.get("bed_target_temper")),
             chamber_temperature=_chamber_temperature(report, model),
+            chamber_target_temperature=_chamber_target_temperature(report, model),
             speed_profile=(
                 None if speed_level is None else SPEED_PROFILES.get(speed_level)
             ),
