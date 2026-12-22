@@ -13,6 +13,7 @@ from aiobambulab import (
     AmsInfo,
     AmsModel,
     AmsTray,
+    AmsZone,
     ErrorSeverity,
     ExternalSpool,
     Extruder,
@@ -1965,6 +1966,57 @@ def test_tool_changer_without_a_tool_on_the_toolhead(nozzle: dict[str, Any]) -> 
     assert unit.drying_remaining_minutes == 0
 
 
+def _zone(zone_id: Any, slots: Any, **values: Any) -> dict[str, Any]:
+    """Return a zone of an AMS, the way a printer reports it."""
+    return {
+        "zone_id": zone_id,
+        "zone_slots": slots,
+        "humidity": "4",
+        "humidity_raw": "27",
+        "temp": "16.7",
+        **values,
+    }
+
+
+def test_zones_of_an_ams() -> None:
+    """An AMS with zones measures each of them, and nothing for the whole unit."""
+    unit = {
+        "id": "32",
+        "info": "240002006",
+        "humidity": "5",
+        "humidity_raw": "10",
+        "temp": "0.0",
+        "zone_info": [
+            _zone(0, [5, 7]),
+            _zone(1, [0, 1, "2"], humidity="2", humidity_raw="41", temp="16.2"),
+            _zone(2, None, humidity="0", humidity_raw="", temp="warm"),
+            _zone(None, [3]),
+            "zone",
+        ],
+    }
+
+    ams = PrinterState.from_report({"ams": {"ams": [unit]}}).ams[32]
+
+    assert ams.model is AmsModel.AMS_3H
+    assert ams.zones == {
+        0: AmsZone(
+            id=0, humidity_index=4, humidity=27, temperature=16.7, tray_ids=(5, 7)
+        ),
+        1: AmsZone(
+            id=1, humidity_index=2, humidity=41, temperature=16.2, tray_ids=(0, 1, 2)
+        ),
+        2: AmsZone(id=2),
+    }
+    assert (ams.humidity_index, ams.humidity, ams.temperature) == (None, None, None)
+
+
+def test_zones_of_an_ams_without_zones() -> None:
+    """Only an AMS that is known to have zones gets them."""
+    unit = {"id": "0", "info": "1003", "zone_info": [_zone(0, [0, 1, 2, 3])]}
+
+    assert PrinterState.from_report({"ams": {"ams": [unit]}}).ams[0].zones == {}
+
+
 def test_info_of_an_ams_without_a_serial() -> None:
     """An AMS that the printer did not identify yet has no serial number."""
     info = PrinterInfo.from_modules(SERIAL, [{"name": "n3f/0", "sn": "N/A"}])
@@ -2212,8 +2264,8 @@ AMS_ALL = AMS_SENSORS | AmsFeature.DRYING
         (AmsModel.AMS_LITE, AmsFeature(0)),
         (AmsModel.AMS_2_PRO, AMS_ALL),
         (AmsModel.AMS_HT, AMS_ALL),
-        (AmsModel.AMS_3H, AmsFeature.DRYING),
-        (AmsModel.AMS_3P, AmsFeature(0)),
+        (AmsModel.AMS_3H, AmsFeature.DRYING | AmsFeature.ZONES),
+        (AmsModel.AMS_3P, AmsFeature.ZONES),
         (None, AmsFeature(0)),
     ],
 )

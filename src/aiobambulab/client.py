@@ -87,25 +87,25 @@ def _convert_error(err: aiomqtt.MqttError) -> BambuLabError:
     return BambuLabConnectionError(str(err))
 
 
-def _has_ids(value: Any) -> TypeIs[list[dict[str, Any]]]:
+def _has_ids(value: Any, id_key: str) -> TypeIs[list[dict[str, Any]]]:
     """Return whether a value is a list of things that each have an id."""
     return (
         isinstance(value, list)
         and bool(value)
-        and all(isinstance(item, dict) and "id" in item for item in value)
+        and all(isinstance(item, dict) and id_key in item for item in value)
     )
 
 
 def _merge_by_id(
-    current: list[dict[str, Any]], update: list[dict[str, Any]]
+    current: list[dict[str, Any]], update: list[dict[str, Any]], id_key: str
 ) -> list[dict[str, Any]]:
     """Merge an update into a list of things with an id, like the trays of an AMS."""
-    merged = {item["id"]: item for item in current}
+    merged = {item[id_key]: item for item in current}
     for item in update:
-        known = merged.get(item["id"])
+        known = merged.get(item[id_key])
         # Nothing but an id means that what was there is gone, like a spool.
         if known is None or set(item) <= {"id", "state"}:
-            merged[item["id"]] = item
+            merged[item[id_key]] = item
         else:
             _merge(known, item)
     return list(merged.values())
@@ -115,10 +115,11 @@ def _merge(target: dict[str, Any], update: dict[str, Any]) -> None:
     """Merge an update into a report, object by object."""
     for key, value in update.items():
         current = target.get(key)
+        id_key = "zone_id" if key == "zone_info" else "id"
         if isinstance(value, dict) and isinstance(current, dict):
             _merge(current, value)
-        elif _has_ids(value) and _has_ids(current):
-            target[key] = _merge_by_id(current, value)
+        elif _has_ids(value, id_key) and _has_ids(current, id_key):
+            target[key] = _merge_by_id(current, value, id_key)
         else:
             target[key] = value
 
