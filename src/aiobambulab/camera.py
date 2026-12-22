@@ -14,13 +14,8 @@ import struct
 from typing import TYPE_CHECKING, Final
 
 from .const import CAMERA_IDLE_TIMEOUT, CAMERA_PORT, MQTT_USERNAME
-from .exceptions import (
-    BambuLabCertificateError,
-    BambuLabConnectionError,
-    BambuLabError,
-    BambuLabSerialMismatchError,
-)
-from .tls import VERIFY_CODE_HOSTNAME_MISMATCH
+from .exceptions import BambuLabConnectionError, BambuLabError
+from .tls import certificate_error
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -103,14 +98,7 @@ class CameraImages:
         try:
             await self._receive()
         except ssl.SSLCertVerificationError as err:
-            if err.verify_code == VERIFY_CODE_HOSTNAME_MISMATCH:
-                error = BambuLabSerialMismatchError(
-                    "The certificate of the printer is for another serial number"
-                )
-            else:
-                error = BambuLabCertificateError(
-                    f"The certificate is not issued by Bambu Lab: {err.verify_message}"
-                )
+            error = certificate_error(err)
         except TimeoutError:
             error = BambuLabConnectionError("The camera did not answer in time")
         except asyncio.IncompleteReadError:

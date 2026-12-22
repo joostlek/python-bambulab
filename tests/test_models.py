@@ -93,6 +93,7 @@ def test_state_of_a_printer_without_chamber_sensor() -> None:
     ) == PrinterState(
         print_state=PrintState.PRINTING,
         job_name="Benchy",
+        plate=1,
         progress=42,
         remaining_minutes=73,
         current_layer=96,
@@ -2272,3 +2273,29 @@ def test_ams_label(ams_id: int, model: AmsModel | None, label: str | None) -> No
     """Test the name that the apps of Bambu Lab show for an AMS."""
     assert Ams(id=ams_id, model=model).label == label
     assert AmsInfo(id=ams_id, model=model).label == label
+
+
+@pytest.mark.parametrize(
+    ("report", "plate"),
+    [
+        ({"plate_idx": 3, "gcode_file": "/data/Metadata/plate_2.gcode"}, 3),
+        ({"plate_idx": 0, "gcode_file": "/data/Metadata/plate_2.gcode"}, 2),
+        ({"gcode_file": "Benchy.gcode.3mf"}, None),
+        ({"plate_idx": 0}, None),
+    ],
+)
+def test_plate(report: dict[str, Any], plate: int | None) -> None:
+    """The number of the plate comes from the report, or from its file."""
+    assert PrinterState.from_report(report).plate == plate
+
+
+@pytest.mark.parametrize(
+    ("fun", "served"),
+    [("41AFFF9CFF", True), ("100D122002FBD", False), ("no number", False), (5, False)],
+)
+def test_print_image_feature(fun: Any, served: bool) -> None:  # noqa: FBT001
+    """The printer tells itself whether it serves the image of its print job."""
+    info = PrinterInfo(serial=SERIAL, model=PrinterModel.H2D)
+    state = PrinterState.from_report({"fun": fun})
+
+    assert (PrinterFeature.PRINT_IMAGE in printer_features(info, state)) is served

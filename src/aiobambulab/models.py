@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from enum import IntFlag, StrEnum, auto
 import math
+import re
 from string import ascii_uppercase
 from typing import TYPE_CHECKING, Any, Final, Self
 
@@ -50,6 +51,7 @@ class PrinterFeature(IntFlag):
     DOOR_SENSOR = auto()
     TOP_COVER_SENSOR = auto()
     TOOL_CHANGER = auto()
+    PRINT_IMAGE = auto()
 
 
 class PrintState(StrEnum):
@@ -387,6 +389,10 @@ _BUILT_IN_AMS: Final = {AmsModel.AMS_3H: 32, AmsModel.AMS_3P: 36}
 
 # How a printer tells that it only accepts commands that are signed.
 _FUN_SIGNATURE_REQUIRED: Final = 0x20000000
+_FUN_PRINT_IMAGE: Final = 1 << 31
+
+# The file of a plate, like `/data/Metadata/plate_2.gcode`.
+_PLATE_FILE: Final = re.compile(r"Metadata/plate_([1-9][0-9]*)\.gcode$")
 _HOME_FLAG_UPGRADE_KIT: Final = 0x04000000
 _FLAG3_AUTHORIZATION_CONTROL: Final = 0x10
 
@@ -1515,14 +1521,29 @@ def _chamber_light_on(report: dict[str, Any]) -> bool | None:
     return None
 
 
+def _fun(report: dict[str, Any]) -> int | None:
+    """Return the bits that tell what the printer supports, 0 if they are unreadable."""
+    fun = report.get("fun")
+    if not isinstance(fun, str) or not fun:
+        return None
+    try:
+        return int(fun, 16)
+    except ValueError:
+        return 0
+
+
+def _plate(report: dict[str, Any]) -> int | None:
+    """Return the number of the plate that is printed."""
+    if (plate := _as_int(report.get("plate_idx"))) is not None and plate > 0:
+        return plate
+    match = _PLATE_FILE.search(_as_text(report.get("gcode_file")) or "")
+    return int(match[1]) if match else None
+
+
 def _accepts_commands(report: dict[str, Any]) -> bool:
     """Return whether the printer accepts commands that control it."""
-    fun = report.get("fun")
-    if isinstance(fun, str) and fun:
-        try:
-            return not int(fun, 16) & _FUN_SIGNATURE_REQUIRED
-        except ValueError:
-            return True
+    if (fun := _fun(report)) is not None:
+        return not fun & _FUN_SIGNATURE_REQUIRED
     # Some firmware reports this elsewhere.
     flag3 = _as_int(report.get("flag3"))
     return flag3 is None or not flag3 & _FLAG3_AUTHORIZATION_CONTROL
@@ -1599,6 +1620,10 @@ class PrinterState:
     The speed of a fan is a percentage. `print_error` is the code of what went
     wrong with the print job, and `errors` are the problems the printer has.
 
+    `plate` is the number of the plate that is printed, for a print job of
+    several plates. `serves_print_image` tells whether the client can get the
+    image of it.
+
     A printer has one or two extruders, each with its temperature and its
     nozzle. The nozzle rack has no slots on a printer without one.
 
@@ -1614,6 +1639,7 @@ class PrinterState:
 
     print_state: PrintState | None = None
     job_name: str | None = None
+    plate: int | None = None
     progress: int | None = None
     remaining_minutes: int | None = None
     current_layer: int | None = None
@@ -1627,6 +1653,7 @@ class PrinterState:
     accepts_commands: bool = True
     upgrade_kit_installed: bool | None = None
     camera_stream_enabled: bool | None = None
+    serves_print_image: bool = False
     stage: PrintStage | None = None
     speed_percentage: int | None = None
     part_fan_speed: int | None = None
@@ -1715,6 +1742,8 @@ class PrinterState:
             chamber_light_on=_chamber_light_on(report),
             wifi_signal=_wifi_signal(report),
             accepts_commands=_accepts_commands(report),
+            plate=_plate(report),
+            serves_print_image=bool((_fun(report) or 0) & _FUN_PRINT_IMAGE),
             upgrade_kit_installed=_upgrade_kit_installed(report, model),
             camera_stream_enabled=_camera_stream_enabled(report),
             stage=_stage(report, print_state),
@@ -1771,11 +1800,13 @@ def _model_features(
 def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
     """Return what a printer has.
 
-    It comes from its model, its firmware and the kit it reports.
+    It comes from its model, its firmware and what it reports itself.
     """
     features = _model_features(info.model, info.firmware_version)
     if state.upgrade_kit_installed:
         features |= _FANS
+    if state.serves_print_image:
+        features |= PrinterFeature.PRINT_IMAGE
     return features
 
 

@@ -28,10 +28,8 @@ from .const import (
 )
 from .exceptions import (
     BambuLabAuthenticationError,
-    BambuLabCertificateError,
     BambuLabConnectionError,
     BambuLabError,
-    BambuLabSerialMismatchError,
 )
 from .models import (
     SPEED_PROFILES,
@@ -44,7 +42,8 @@ from .models import (
     ams_features,
     printer_features,
 )
-from .tls import VERIFY_CODE_HOSTNAME_MISMATCH, create_ssl_context
+from .print_image import download_print_image
+from .tls import certificate_error, create_ssl_context
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -77,13 +76,7 @@ def _convert_error(err: aiomqtt.MqttError) -> BambuLabError:
     # The MQTT client hides the error of the TLS handshake as the context.
     cause = err.__cause__ or err.__context__
     if isinstance(cause, ssl.SSLCertVerificationError):
-        if cause.verify_code == VERIFY_CODE_HOSTNAME_MISMATCH:
-            return BambuLabSerialMismatchError(
-                "The certificate of the printer is for another serial number"
-            )
-        return BambuLabCertificateError(
-            f"The certificate is not issued by Bambu Lab: {cause.verify_message}"
-        )
+        return certificate_error(cause)
     return BambuLabConnectionError(str(err))
 
 
@@ -251,6 +244,32 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
 
         """
         return await self._camera.image()
+
+    async def print_image(self) -> bytes | None:
+        """Return the image of the model that is printed, as a PNG.
+
+        Only for a printer with `PrinterFeature.PRINT_IMAGE` in `features`. The
+        printer keeps the image of its last print job when that is over. Returns
+        None when the printer has no image for its print job.
+
+        Raises:
+            BambuLabConnectionError: The printer could not be reached, or it did
+                not send the whole image. Trying again may work.
+
+        """
+        if not self._available:
+            msg = "The printer is not connected"
+            raise BambuLabConnectionError(msg)
+        if PrinterFeature.PRINT_IMAGE not in self.features:
+            return None
+        return await download_print_image(
+            self._host,
+            self._serial,
+            self._access_code,
+            await self._get_ssl_context(),
+            self._state.plate or 1,
+            timeout=self._timeout,
+        )
 
     def add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
         """Call the listener when the state or availability of the printer changes.

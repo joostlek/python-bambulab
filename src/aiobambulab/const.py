@@ -16,6 +16,8 @@ DISCOVERY_PORT: Final = 2021
 
 # Printers without a video stream send images of their camera on this port.
 CAMERA_PORT: Final = 6000
+# The other printers serve the files of their print job on the same port.
+FILES_PORT: Final = 6000
 # How long the connection to the camera stays open after the last request.
 CAMERA_IDLE_TIMEOUT: Final = 30.0
 
