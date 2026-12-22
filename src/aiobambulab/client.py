@@ -42,6 +42,7 @@ from .models import (
     PrinterState,
     SpeedProfile,
     ams_features,
+    fan_numbers,
     printer_features,
 )
 from .tls import VERIFY_CODE_HOSTNAME_MISMATCH, create_ssl_context
@@ -57,9 +58,6 @@ _LOGGER = logging.getLogger(__name__)
 _AUTHENTICATION_CODES = frozenset({4, 5, 134, 135})
 
 _SPEED_LEVELS = {profile: level for level, profile in SPEED_PROFILES.items()}
-
-# The number of each fan in the G-code that sets its speed.
-_FAN_NUMBERS = {Fan.PART_COOLING: 1, Fan.AUXILIARY: 2, Fan.CHAMBER: 3}
 
 # What a printer can calibrate, and the bit that asks for it.
 _CALIBRATION_LIDAR = 1 << 0
@@ -97,14 +95,17 @@ def _has_ids(value: Any) -> TypeIs[list[dict[str, Any]]]:
 
 
 def _merge_by_id(
-    current: list[dict[str, Any]], update: list[dict[str, Any]]
+    current: list[dict[str, Any]],
+    update: list[dict[str, Any]],
+    *,
+    removable: bool,
 ) -> list[dict[str, Any]]:
     """Merge an update into a list of things with an id, like the trays of an AMS."""
     merged = {item["id"]: item for item in current}
     for item in update:
         known = merged.get(item["id"])
         # Nothing but an id means that what was there is gone, like a spool.
-        if known is None or set(item) <= {"id", "state"}:
+        if known is None or (removable and set(item) <= {"id", "state"}):
             merged[item["id"]] = item
         else:
             _merge(known, item)
@@ -118,7 +119,8 @@ def _merge(target: dict[str, Any], update: dict[str, Any]) -> None:
         if isinstance(value, dict) and isinstance(current, dict):
             _merge(current, value)
         elif _has_ids(value) and _has_ids(current):
-            target[key] = _merge_by_id(current, value)
+            # A fan stays where it is: its state alone is its new speed.
+            target[key] = _merge_by_id(current, value, removable=key != "parts")
         else:
             target[key] = value
 
@@ -212,7 +214,7 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
 
         It is known once `connect` returns.
         """
-        return printer_features(self._info, self._state)
+        return printer_features(self._info)
 
     def ams_features(self, ams_id: int) -> AmsFeature:
         """Return what an AMS has, which is nothing for one the printer does not report.
@@ -394,12 +396,16 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
         await self.send_gcode(f"M140 S{temperature}")
 
     async def set_fan_speed(self, fan: Fan, percentage: int) -> None:
-        """Set the speed of a fan, as a percentage."""
+        """Set the speed of a fan of `state.fans`, as a percentage."""
         if not 0 <= percentage <= 100:
             msg = f"The speed of a fan is from 0 to 100, not {percentage}"
             raise ValueError(msg)
+        if self._available and fan not in self._state.fans:
+            msg = f"The printer has no {fan} fan"
+            raise ValueError(msg)
+        number = fan_numbers(self._report).get(fan)
         speed = round(255 * percentage / 100)
-        await self.send_gcode(f"M106 P{_FAN_NUMBERS[fan]} S{speed}")
+        await self.send_gcode(f"M106 P{number} S{speed}")
 
     async def set_timelapse(self, *, enabled: bool) -> None:
         """Set whether the printer makes a timelapse of its print jobs."""

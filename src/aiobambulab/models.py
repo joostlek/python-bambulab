@@ -42,8 +42,6 @@ class PrinterFeature(IntFlag):
     A printer with a part can be read and controlled through it.
     """
 
-    AUXILIARY_FAN = auto()
-    CHAMBER_FAN = auto()
     CHAMBER_TEMPERATURE = auto()
     CAMERA_IMAGES = auto()
     CAMERA_STREAM = auto()
@@ -75,10 +73,15 @@ class SpeedProfile(StrEnum):
 
 
 class Fan(StrEnum):
-    """The fans of a printer that can be set to a speed."""
+    """The fans of a printer that can be set to a speed.
+
+    A printer has one auxiliary fan, or one on the left, on the right or both.
+    """
 
     PART_COOLING = "part_cooling"
     AUXILIARY = "auxiliary"
+    LEFT_AUXILIARY = "left_auxiliary"
+    RIGHT_AUXILIARY = "right_auxiliary"
     CHAMBER = "chamber"
 
 
@@ -195,8 +198,7 @@ _PRODUCT_NAME_PREFIX: Final = "Bambu Lab "
 # Product names that differ from the name of the model.
 _MODEL_ALIASES: Final = {"X1-Carbon": PrinterModel.X1C}
 
-_FANS: Final = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
-_CHAMBER: Final = _FANS | PrinterFeature.CHAMBER_TEMPERATURE
+_CHAMBER: Final = PrinterFeature.CHAMBER_TEMPERATURE
 _DOOR: Final = PrinterFeature.DOOR_SENSOR
 _DOOR_AND_COVER: Final = _DOOR | PrinterFeature.TOP_COVER_SENSOR
 
@@ -212,7 +214,7 @@ _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
         _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR | PrinterFeature.TOOL_CHANGER
     ),
     PrinterModel.P1P: PrinterFeature.CAMERA_IMAGES,
-    PrinterModel.P1S: _FANS | PrinterFeature.CAMERA_IMAGES,
+    PrinterModel.P1S: PrinterFeature.CAMERA_IMAGES,
     PrinterModel.P2S: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
     PrinterModel.P3C: (
         _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR | PrinterFeature.TOOL_CHANGER
@@ -221,6 +223,28 @@ _FEATURES: Final[dict[PrinterModel, PrinterFeature]] = {
     PrinterModel.X1E: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
     PrinterModel.X2D: _CHAMBER | PrinterFeature.CAMERA_STREAM | _DOOR,
 }
+
+# The fans by what they do, as newer firmware tells it. The same part is on the
+# left of one model and on the right of another.
+_FAN_FUNCTIONS: Final[dict[int | None, Fan]] = {
+    0: Fan.PART_COOLING,
+    1: Fan.AUXILIARY,
+    2: Fan.CHAMBER,
+    5: Fan.LEFT_AUXILIARY,
+    6: Fan.RIGHT_AUXILIARY,
+}
+
+# The number of each fan in G-code, and where older firmware reports its speed.
+_FAN_FIELDS: Final = {
+    Fan.PART_COOLING: (1, "cooling_fan_speed"),
+    Fan.AUXILIARY: (2, "big_fan1_speed"),
+    Fan.CHAMBER: (3, "big_fan2_speed"),
+}
+
+# These only have a part cooling fan, like a P1P without its upgrade kit.
+_MODELS_WITH_ONE_FAN: Final = frozenset(
+    {PrinterModel.A1, PrinterModel.A1_MINI, PrinterModel.A2L}
+)
 
 # The first firmware of a printer that reports these.
 _FIRMWARE: Final[dict[PrinterModel, tuple[tuple[str, PrinterFeature], ...]]] = {
@@ -807,6 +831,47 @@ def _fan_speed(value: Any) -> int | None:
     if level is None or not 0 <= level <= _MAX_FAN_LEVEL:
         return None
     return -(-level * 10 // _MAX_FAN_LEVEL) * 10  # pylint: disable=invalid-unary-operand-type
+
+
+def _airduct_fans(report: dict[str, Any]) -> dict[Fan, tuple[int, int]]:
+    """Return the number and the speed of each fan that newer firmware lists."""
+    fans = {}
+    for part in _entries(_device(report, "airduct").get("parts")):
+        fan = _FAN_FUNCTIONS.get(_as_int(part.get("func")))
+        part_id = _as_int(part.get("id"))
+        state = _as_int(part.get("state"))
+        if fan is None or part_id is None or state is None:
+            continue
+        # The low 8 bits hold the speed. The low 4 bits of the id hold the kind
+        # of the part, the next ones hold its number.
+        if (speed := _in_range(state & 0xFF, 0, 100)) is not None:
+            fans[fan] = (part_id >> 4, speed)
+    return fans
+
+
+def fan_numbers(report: dict[str, Any]) -> dict[Fan, int]:
+    """Return the number of each fan in the G-code that sets its speed."""
+    if fans := _airduct_fans(report):
+        return {fan: number for fan, (number, _) in fans.items()}
+    return {fan: number for fan, (number, _) in _FAN_FIELDS.items()}
+
+
+def _fans(
+    report: dict[str, Any], model: PrinterModel | None, *, upgrade_kit: bool | None
+) -> dict[Fan, int]:
+    """Return the speed of each fan the printer has."""
+    if fans := _airduct_fans(report):
+        return {fan: speed for fan, (_, speed) in fans.items()}
+    # Every printer reports a speed for these, also for a fan it does not have.
+    only_part_cooling = model in _MODELS_WITH_ONE_FAN or (
+        model is PrinterModel.P1P and not upgrade_kit
+    )
+    return {
+        fan: speed
+        for fan, (_, key) in _FAN_FIELDS.items()
+        if (fan is Fan.PART_COOLING or not only_part_cooling)
+        and (speed := _fan_speed(report.get(key))) is not None
+    }
 
 
 def _print_error(report: dict[str, Any]) -> str | None:
@@ -1596,8 +1661,9 @@ class PrinterState:
     printer that has one only serves it on the network when that is turned on
     on the printer.
 
-    The speed of a fan is a percentage. `print_error` is the code of what went
-    wrong with the print job, and `errors` are the problems the printer has.
+    `fans` has the speed of each fan that the printer has, as a percentage.
+    `print_error` is the code of what went wrong with the print job, and
+    `errors` are the problems the printer has.
 
     A printer has one or two extruders, each with its temperature and its
     nozzle. The nozzle rack has no slots on a printer without one.
@@ -1629,9 +1695,7 @@ class PrinterState:
     camera_stream_enabled: bool | None = None
     stage: PrintStage | None = None
     speed_percentage: int | None = None
-    part_fan_speed: int | None = None
-    aux_fan_speed: int | None = None
-    chamber_fan_speed: int | None = None
+    fans: dict[Fan, int] = field(default_factory=dict)
     heatbreak_fan_speed: int | None = None
     print_error: str | None = None
     errors: tuple[PrinterError, ...] = ()
@@ -1681,6 +1745,7 @@ class PrinterState:
         speed_level = _as_int(report.get("spd_lvl"))
         print_state = _print_state(report)
         sd_card = report.get("sdcard")
+        upgrade_kit = _upgrade_kit_installed(report, model)
         nozzles = _nozzles(report)
         extruders = _extruders(report, nozzles, model)
         active_source = next(
@@ -1715,13 +1780,11 @@ class PrinterState:
             chamber_light_on=_chamber_light_on(report),
             wifi_signal=_wifi_signal(report),
             accepts_commands=_accepts_commands(report),
-            upgrade_kit_installed=_upgrade_kit_installed(report, model),
+            upgrade_kit_installed=upgrade_kit,
             camera_stream_enabled=_camera_stream_enabled(report),
             stage=_stage(report, print_state),
             speed_percentage=_as_int(report.get("spd_mag")),
-            part_fan_speed=_fan_speed(report.get("cooling_fan_speed")),
-            aux_fan_speed=_fan_speed(report.get("big_fan1_speed")),
-            chamber_fan_speed=_fan_speed(report.get("big_fan2_speed")),
+            fans=_fans(report, model, upgrade_kit=upgrade_kit),
             heatbreak_fan_speed=_fan_speed(report.get("heatbreak_fan_speed")),
             print_error=_print_error(report),
             errors=_errors(report),
@@ -1768,15 +1831,12 @@ def _model_features(
     return features
 
 
-def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
+def printer_features(info: PrinterInfo) -> PrinterFeature:
     """Return what a printer has.
 
-    It comes from its model, its firmware and the kit it reports.
+    It comes from its model and its firmware.
     """
-    features = _model_features(info.model, info.firmware_version)
-    if state.upgrade_kit_installed:
-        features |= _FANS
-    return features
+    return _model_features(info.model, info.firmware_version)
 
 
 def ams_features(info: PrinterInfo, unit: Ams) -> AmsFeature:
