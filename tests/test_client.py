@@ -951,11 +951,11 @@ async def test_set_temperatures(printer: FakePrinter, client: BambuLabClient) ->
 
 
 @pytest.mark.parametrize(
-    ("fan", "percentage", "gcode", "attribute", "reported"),
+    ("fan", "percentage", "gcode", "reported"),
     [
-        (Fan.PART_COOLING, 100, "M106 P1 S255\n", "part_fan_speed", 100),
-        (Fan.AUXILIARY, 50, "M106 P2 S128\n", "aux_fan_speed", 60),
-        (Fan.CHAMBER, 0, "M106 P3 S0\n", "chamber_fan_speed", 0),
+        (Fan.PART_COOLING, 100, "M106 P1 S255\n", 100),
+        (Fan.AUXILIARY, 50, "M106 P2 S128\n", 60),
+        (Fan.CHAMBER, 0, "M106 P3 S0\n", 0),
     ],
 )
 async def test_set_fan_speed(  # noqa: PLR0917
@@ -964,7 +964,6 @@ async def test_set_fan_speed(  # noqa: PLR0917
     fan: Fan,
     percentage: int,
     gcode: str,
-    attribute: str,
     reported: int,
 ) -> None:
     """The client asks the printer for another speed of a fan."""
@@ -977,9 +976,51 @@ async def test_set_fan_speed(  # noqa: PLR0917
     await client.connect()
 
     await client.set_fan_speed(fan, percentage)
-    await wait_for(lambda: getattr(client.state, attribute) == reported)
+    await wait_for(lambda: client.state.fans[fan] == reported)
 
     assert printer.requests[2]["print"]["param"] == gcode
+
+
+@pytest.mark.parametrize(
+    ("fan", "gcode"),
+    [
+        (Fan.RIGHT_AUXILIARY, "M106 P2 S128\n"),
+        (Fan.LEFT_AUXILIARY, "M106 P10 S128\n"),
+    ],
+)
+async def test_set_speed_of_a_listed_fan(
+    printer: FakePrinter, client: BambuLabClient, fan: Fan, gcode: str
+) -> None:
+    """A fan that the printer lists keeps what it does when only its speed changes."""
+    assert printer.status is not None
+    printer.status["print"]["device"] = {
+        "airduct": {
+            "parts": [
+                {"id": 16, "func": 0, "state": 0},
+                {"id": 32, "func": 6, "state": 0},
+                {"id": 160, "func": 5, "state": 0},
+            ]
+        }
+    }
+    await client.connect()
+
+    await client.set_fan_speed(fan, 50)
+    await wait_for(lambda: client.state.fans.get(fan) == 50)
+
+    assert printer.requests[2]["print"]["param"] == gcode
+    assert len(client.state.fans) == 3
+
+
+async def test_set_speed_of_a_fan_the_printer_does_not_have(
+    printer: FakePrinter, client: BambuLabClient
+) -> None:
+    """The client does not ask for the speed of a fan that is not there."""
+    await client.connect()
+
+    with pytest.raises(ValueError, match="The printer has no left_auxiliary fan"):
+        await client.set_fan_speed(Fan.LEFT_AUXILIARY, 50)
+
+    assert len(printer.requests) == 2
 
 
 @pytest.mark.parametrize("percentage", [-1, 101])
@@ -1087,11 +1128,7 @@ async def test_features(printer: FakePrinter, client: BambuLabClient) -> None:
 
     await client.connect()
 
-    assert client.features == (
-        PrinterFeature.AUXILIARY_FAN
-        | PrinterFeature.CHAMBER_FAN
-        | PrinterFeature.CAMERA_IMAGES
-    )
+    assert client.features == PrinterFeature.CAMERA_IMAGES
     assert client.ams_features(0) == AmsFeature.HUMIDITY | AmsFeature.TEMPERATURE
     assert client.ams_features(1) == AmsFeature(0)
 

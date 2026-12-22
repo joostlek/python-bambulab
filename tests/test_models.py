@@ -17,6 +17,7 @@ from aiobambulab import (
     ExternalSpool,
     Extruder,
     ExtruderPosition,
+    Fan,
     Filament,
     FilamentSource,
     Nozzle,
@@ -391,10 +392,109 @@ def test_fan_speed(level: Any, percentage: int | None) -> None:
         }
     )
 
-    assert state.part_fan_speed == percentage
-    assert state.aux_fan_speed == percentage
-    assert state.chamber_fan_speed == percentage
+    assert state.fans == (
+        {}
+        if percentage is None
+        else dict.fromkeys((Fan.PART_COOLING, Fan.AUXILIARY, Fan.CHAMBER), percentage)
+    )
     assert state.heatbreak_fan_speed == percentage
+
+
+@pytest.mark.parametrize(
+    ("model", "report", "fans"),
+    [
+        (PrinterModel.A1, {}, [Fan.PART_COOLING]),
+        (PrinterModel.A1_MINI, {}, [Fan.PART_COOLING]),
+        (PrinterModel.A2L, {}, [Fan.PART_COOLING]),
+        (PrinterModel.P1P, {"home_flag": 0}, [Fan.PART_COOLING]),
+        (
+            PrinterModel.P1P,
+            {"home_flag": 0x0C000000},
+            [Fan.PART_COOLING, Fan.AUXILIARY, Fan.CHAMBER],
+        ),
+        (PrinterModel.P1S, {}, [Fan.PART_COOLING, Fan.AUXILIARY, Fan.CHAMBER]),
+        (None, {}, [Fan.PART_COOLING, Fan.AUXILIARY, Fan.CHAMBER]),
+    ],
+)
+def test_fans_of_a_model(
+    model: PrinterModel | None, report: dict[str, Any], fans: list[Fan]
+) -> None:
+    """A printer reports a speed for each fan, also for those it does not have."""
+    speeds = {"cooling_fan_speed": "0", "big_fan1_speed": "0", "big_fan2_speed": "0"}
+
+    state = PrinterState.from_report(speeds | report, model)
+
+    assert state.fans == dict.fromkeys(fans, 0)
+
+
+def _airduct(*parts: tuple[Any, Any, Any]) -> dict[str, Any]:
+    """Return a report with the id, the function and the state of each part."""
+    return {
+        # Newer firmware still reports these next to the parts.
+        "cooling_fan_speed": "15",
+        "big_fan1_speed": "15",
+        "big_fan2_speed": "15",
+        "device": {
+            "airduct": {
+                "parts": [
+                    {"id": part_id, "func": function, "state": state}
+                    for part_id, function, state in parts
+                ]
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("report", "fans"),
+    [
+        pytest.param(
+            _airduct((16, 0, 35), (32, 1, 50), (48, 2, 100), (96, 4, 70)),
+            {Fan.PART_COOLING: 35, Fan.AUXILIARY: 50, Fan.CHAMBER: 100},
+            id="one_auxiliary_fan",
+        ),
+        pytest.param(
+            _airduct((16, 0, 0), (32, 6, 40), (160, 5, 60)),
+            {Fan.PART_COOLING: 0, Fan.RIGHT_AUXILIARY: 40, Fan.LEFT_AUXILIARY: 60},
+            id="two_auxiliary_fans",
+        ),
+        pytest.param(
+            _airduct((16, 0, 0x6400 | 20), (32, 1, 101), (48, None, 5), (240, 10, 5)),
+            {Fan.PART_COOLING: 20},
+            id="parts_that_are_not_understood",
+        ),
+        pytest.param(
+            _airduct(),
+            {Fan.PART_COOLING: 100, Fan.AUXILIARY: 100, Fan.CHAMBER: 100},
+            id="no_parts",
+        ),
+    ],
+)
+def test_fans_of_newer_firmware(report: dict[str, Any], fans: dict[Fan, int]) -> None:
+    """Newer firmware lists the fans that the printer has, by what they do."""
+    assert PrinterState.from_report(report).fans == fans
+
+
+@pytest.mark.parametrize(
+    ("fixture", "model", "fans"),
+    [
+        (
+            "h2c_status.json",
+            PrinterModel.H2C,
+            {Fan.PART_COOLING: 0, Fan.AUXILIARY: 0, Fan.CHAMBER: 0},
+        ),
+        (
+            "p2s_status.json",
+            PrinterModel.P2S,
+            {Fan.PART_COOLING: 0, Fan.RIGHT_AUXILIARY: 0},
+        ),
+    ],
+)
+def test_fans_of_a_printer(
+    fixture: str, model: PrinterModel, fans: dict[Fan, int]
+) -> None:
+    """The fans of a real printer that lists them."""
+    assert PrinterState.from_report(_report(fixture), model).fans == fans
 
 
 @pytest.mark.parametrize(
@@ -2028,46 +2128,41 @@ def test_ams_features_without_a_kind_in_the_status() -> None:
 def test_features_of_every_model() -> None:
     """Each model tells what it has, and has one kind of access to its camera."""
     for model in PrinterModel:
-        features = printer_features(PrinterInfo(serial=SERIAL, model=model), STATE)
+        features = printer_features(PrinterInfo(serial=SERIAL, model=model))
         assert (PrinterFeature.CAMERA_IMAGES in features) != (
             PrinterFeature.CAMERA_STREAM in features
         )
 
 
-FANS = PrinterFeature.AUXILIARY_FAN | PrinterFeature.CHAMBER_FAN
 CLOSED = (
-    FANS
-    | PrinterFeature.CHAMBER_TEMPERATURE
+    PrinterFeature.CHAMBER_TEMPERATURE
     | PrinterFeature.CAMERA_STREAM
     | PrinterFeature.DOOR_SENSOR
 )
 
 
 @pytest.mark.parametrize(
-    ("model", "report", "features"),
+    ("model", "features"),
     [
-        (PrinterModel.A1, {}, PrinterFeature.CAMERA_IMAGES),
-        (PrinterModel.P1P, {"home_flag": 0}, PrinterFeature.CAMERA_IMAGES),
+        (PrinterModel.A1, PrinterFeature.CAMERA_IMAGES),
+        (PrinterModel.P1P, PrinterFeature.CAMERA_IMAGES),
+        (PrinterModel.P1S, PrinterFeature.CAMERA_IMAGES),
         (
-            PrinterModel.P1P,
-            {"home_flag": 0x0C000000},
-            FANS | PrinterFeature.CAMERA_IMAGES,
+            PrinterModel.H2D,
+            CLOSED | PrinterFeature.TOP_COVER_SENSOR,
         ),
-        (PrinterModel.P1S, {}, FANS | PrinterFeature.CAMERA_IMAGES),
-        (PrinterModel.H2D, {}, CLOSED | PrinterFeature.TOP_COVER_SENSOR),
-        (PrinterModel.P2S, {}, CLOSED),
-        (PrinterModel.H3C, {}, CLOSED | PrinterFeature.TOOL_CHANGER),
-        (PrinterModel.P3C, {}, CLOSED | PrinterFeature.TOOL_CHANGER),
-        (None, {"home_flag": 0x04000000}, PrinterFeature(0)),
+        (PrinterModel.P2S, CLOSED),
+        (
+            PrinterModel.H3C,
+            CLOSED | PrinterFeature.TOOL_CHANGER,
+        ),
+        (PrinterModel.P3C, CLOSED | PrinterFeature.TOOL_CHANGER),
+        (None, PrinterFeature(0)),
     ],
 )
-def test_features(
-    model: PrinterModel | None, report: dict[str, Any], features: PrinterFeature
-) -> None:
-    """What a printer has comes from its model and the kit of a P1P."""
-    state = PrinterState.from_report(report, model)
-
-    assert printer_features(PrinterInfo(serial=SERIAL, model=model), state) == features
+def test_features(model: PrinterModel | None, features: PrinterFeature) -> None:
+    """What a printer has comes from its model."""
+    assert printer_features(PrinterInfo(serial=SERIAL, model=model)) == features
 
 
 @pytest.mark.parametrize(
@@ -2090,7 +2185,7 @@ def test_door_sensor_of_older_firmware(
     """An X1 only tells about its door from some firmware on."""
     info = PrinterInfo(serial=SERIAL, model=model, firmware_version=firmware_version)
 
-    assert (PrinterFeature.DOOR_SENSOR in printer_features(info, STATE)) is has_sensor
+    assert (PrinterFeature.DOOR_SENSOR in printer_features(info)) is has_sensor
 
 
 @pytest.mark.parametrize(

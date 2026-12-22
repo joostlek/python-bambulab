@@ -78,6 +78,12 @@ class FakePrinter:
         self._server: asyncio.Server | None = None
         self._clients: set[asyncio.StreamWriter] = set()
 
+    @property
+    def _devices(self) -> dict[str, Any]:
+        """Return what the printer reports about its parts."""
+        devices: dict[str, Any] = (self.status or {}).get("print", {}).get("device", {})
+        return devices
+
     async def start(self) -> None:
         """Start to listen, on the port used before if there is one."""
         self._server = await asyncio.start_server(
@@ -224,8 +230,7 @@ class FakePrinter:
             return {"gcode_state": state}
         return None
 
-    @staticmethod
-    def _handle_gcode(gcode: str) -> dict[str, Any] | None:
+    def _handle_gcode(self, gcode: str) -> dict[str, Any] | None:
         """Do what a line of G-code asks, for the few codes a test needs."""
         code, *parameters = gcode.split()
         values = {parameter[0]: int(parameter[1:]) for parameter in parameters}
@@ -233,6 +238,10 @@ class FakePrinter:
             return {"nozzle_target_temper": values["S"]}
         if code == "M140":
             return {"bed_target_temper": values["S"]}
+        if code == "M106" and "airduct" in self._devices:
+            # A printer that lists its fans only reports what changed of one.
+            part = {"id": values["P"] << 4, "state": round(values["S"] / 255 * 100)}
+            return {"device": {"airduct": {"parts": [part]}}}
         if code == "M106":
             fans = {1: "cooling_fan_speed", 2: "big_fan1_speed", 3: "big_fan2_speed"}
             return {fans[values["P"]]: str(round(values["S"] / 255 * 15))}

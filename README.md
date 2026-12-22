@@ -97,7 +97,7 @@ asyncio.run(main())
 `client.state` is a `PrinterState`. Next to the print job and the temperatures, it holds:
 
 - `stage`: what the printer is doing right now, like leveling its bed, changing filament, or being paused because the filament ran out. See `PrintStage`.
-- `part_fan_speed`, `aux_fan_speed`, `chamber_fan_speed`, and `heatbreak_fan_speed`: the speed of each fan, as a percentage.
+- `fans`: the speed of each `Fan` that the printer has, as a percentage. A printer has one auxiliary fan, or one on the left, on the right or both. `heatbreak_fan_speed` is the speed of the fan that cools the extruder, which cannot be set.
 - `print_error`: the code of what went wrong with the print job, like `0700_8006`.
 - `errors`: the problems the printer reports, each with the code that Bambu Lab calls an HMS code, and a severity.
 - `extruders`: one or two, by their position, the right one first. Each has its temperature and the temperature it is set to, the `Nozzle` that is on it, whether it is the one that prints, and the tray or external spool its filament comes from. `state.loaded_filament(position)` gives the `Filament` that is loaded in an extruder.
@@ -121,7 +121,10 @@ Not every printer or AMS has the same parts. Once connected, the client tells wh
 ```python
 from aiobambulab import AmsFeature, Fan, PrinterFeature
 
-if PrinterFeature.CHAMBER_FAN in client.features:
+if PrinterFeature.DOOR_SENSOR in client.features:
+    print(client.state.door_open)
+
+if Fan.CHAMBER in client.state.fans:
     await client.set_fan_speed(Fan.CHAMBER, 50)
 
 for ams_id, unit in client.state.ams.items():
@@ -131,13 +134,12 @@ for ams_id, unit in client.state.ams.items():
 
 `client.features` is a `PrinterFeature`:
 
-- `AUXILIARY_FAN` and `CHAMBER_FAN`: the fans `set_fan_speed` controls next to the part cooling fan.
 - `CHAMBER_TEMPERATURE`: a sensor for `state.chamber_temperature`.
 - `CAMERA_IMAGES` or `CAMERA_STREAM`: how to reach the camera. See [Camera](#camera).
 - `DOOR_SENSOR` and `TOP_COVER_SENSOR`: sensors for `state.door_open` and `state.top_cover_open`.
 - `TOOL_CHANGER`: the printer changes whole tools, not only nozzles, so `state.nozzle_rack` has its tools.
 
-They come from the model. A P1P only has the fans with the kit that makes it a P1S, and an X1 only tells about its door with recent firmware.
+They come from the model, and an X1 only tells about its door with recent firmware. The fans are not in there: `state.fans` has the ones that exist.
 
 `client.ams_features(ams_id)` is an `AmsFeature`:
 
@@ -226,7 +228,7 @@ Creating the default context reads files from disk. The client does that in an e
 - Starting a print job, and everything else that needs the files on the printer: uploading, the cover image of a print job, and downloading a timelapse.
 - Loading and unloading filament, and drying it in an AMS.
 - Setting the temperature of one extruder of a printer with two, and switching nozzles.
-- What only a few models have, like a laser, a cutter, a door sensor, or an air filter.
+- What only a few models have, like a laser, a cutter, or an air filter.
 - Updating the firmware.
 
 ## Changelog & Releases
