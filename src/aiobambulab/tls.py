@@ -11,6 +11,8 @@ from pathlib import Path
 import ssl
 from typing import TYPE_CHECKING, Final, override
 
+from .exceptions import BambuLabCertificateError, BambuLabSerialMismatchError
+
 if TYPE_CHECKING:
     import socket
 
@@ -49,6 +51,17 @@ class PrinterSSLContext(ssl.SSLContext):
             server_hostname=self.serial,
             session=session,
         )
+
+
+def certificate_error(err: ssl.SSLCertVerificationError) -> BambuLabCertificateError:
+    """Return the error of this library for a certificate that is not accepted."""
+    if err.verify_code == VERIFY_CODE_HOSTNAME_MISMATCH:
+        return BambuLabSerialMismatchError(
+            "The certificate of the printer is for another serial number"
+        )
+    return BambuLabCertificateError(
+        f"The certificate is not issued by Bambu Lab: {err.verify_message}"
+    )
 
 
 def create_ssl_context(serial: str) -> ssl.SSLContext:

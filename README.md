@@ -135,9 +135,10 @@ for ams_id, unit in client.state.ams.items():
 - `CHAMBER_TEMPERATURE`: a sensor for `state.chamber_temperature`.
 - `CAMERA_IMAGES` or `CAMERA_STREAM`: how to reach the camera. See [Camera](#camera).
 - `DOOR_SENSOR` and `TOP_COVER_SENSOR`: sensors for `state.door_open` and `state.top_cover_open`.
+- `PRINT_IMAGE`: the image of the model that is printed. See [Image of the model](#image-of-the-model).
 - `TOOL_CHANGER`: the printer changes whole tools, not only nozzles, so `state.nozzle_rack` has its tools.
 
-They come from the model. A P1P only has the fans with the kit that makes it a P1S, and an X1 only tells about its door with recent firmware.
+They come from the model. A P1P only has the fans with the kit that makes it a P1S, and an X1 only tells about its door with recent firmware. The printer tells itself whether it has the image of the model.
 
 `client.ams_features(ams_id)` is an `AmsFeature`:
 
@@ -199,6 +200,19 @@ if (url := client.camera_stream_url) is not None:
 
 `client.state.camera_stream_enabled` is `None` for a printer without a video stream, and `False` when the stream is turned off on the printer.
 
+### Image of the model
+
+Most printers can send the image of the plate they print, the one the slicer shows:
+
+```python
+if PrinterFeature.PRINT_IMAGE in client.features:
+    image = await client.print_image()  # A PNG image, or None
+```
+
+It is `None` when the printer has no image for the print job. A `BambuLabConnectionError` means that getting it failed, so try again later. Each call gets the image from the printer again: keep it until `state.job_name` or `state.plate` changes. The printer still has the image of the last print job when that is over.
+
+The A1 and P1 series, and the A2L, do not serve it.
+
 ### Errors
 
 `connect()` raises one of these, all subclasses of `BambuLabError`:
@@ -223,7 +237,7 @@ Creating the default context reads files from disk. The client does that in an e
 ## What is not in this library
 
 - Anything that goes through the Bambu Lab cloud.
-- Starting a print job, and everything else that needs the files on the printer: uploading, the cover image of a print job, and downloading a timelapse.
+- Starting a print job, and everything else that needs the files on the printer: uploading, and downloading a timelapse.
 - Loading and unloading filament, and drying it in an AMS.
 - Setting the temperature of one extruder of a printer with two, and switching nozzles.
 - What only a few models have, like a laser, a cutter, a door sensor, or an air filter.
