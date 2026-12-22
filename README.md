@@ -97,6 +97,7 @@ asyncio.run(main())
 `client.state` is a `PrinterState`. Next to the print job and the temperatures, it holds:
 
 - `stage`: what the printer is doing right now, like leveling its bed, changing filament, or being paused because the filament ran out. See `PrintStage`.
+- `chamber_target_temperature`: the temperature the chamber is set to, and 0 when nothing heats it. None for a printer that cannot heat its chamber.
 - `part_fan_speed`, `aux_fan_speed`, `chamber_fan_speed`, and `heatbreak_fan_speed`: the speed of each fan, as a percentage.
 - `print_error`: the code of what went wrong with the print job, like `0700_8006`.
 - `errors`: the problems the printer reports, each with the code that Bambu Lab calls an HMS code, and a severity.
@@ -133,6 +134,7 @@ for ams_id, unit in client.state.ams.items():
 
 - `AUXILIARY_FAN` and `CHAMBER_FAN`: the fans `set_fan_speed` controls next to the part cooling fan.
 - `CHAMBER_TEMPERATURE`: a sensor for `state.chamber_temperature`.
+- `CHAMBER_HEATING`: a heater for the chamber, with `state.chamber_target_temperature`.
 - `CAMERA_IMAGES` or `CAMERA_STREAM`: how to reach the camera. See [Camera](#camera).
 - `DOOR_SENSOR` and `TOP_COVER_SENSOR`: sensors for `state.door_open` and `state.top_cover_open`.
 - `TOOL_CHANGER`: the printer changes whole tools, not only nozzles, so `state.nozzle_rack` has its tools.
