@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from aiobambulab import (
+    AirMode,
     Ams,
     AmsFeature,
     AmsInfo,
@@ -2272,3 +2273,50 @@ def test_ams_label(ams_id: int, model: AmsModel | None, label: str | None) -> No
     """Test the name that the apps of Bambu Lab show for an AMS."""
     assert Ams(id=ams_id, model=model).label == label
     assert AmsInfo(id=ams_id, model=model).label == label
+
+
+@pytest.mark.parametrize(
+    ("fixture", "fun", "modes", "filter_on"),
+    [
+        (
+            "h2c_status.json",
+            "14027FF1AFFF9CB7",
+            (AirMode.COOLING, AirMode.HEATING, AirMode.EXHAUST),
+            False,
+        ),
+        (
+            "p2s_status.json",
+            "64039FD1B3FF9CB7",
+            (AirMode.COOLING, AirMode.HEATING),
+            None,
+        ),
+        ("x1c_status.json", "11A30F9CFB", (), None),
+    ],
+)
+def test_air_of_a_printer(
+    fixture: str,
+    fun: str,
+    modes: tuple[AirMode, ...],
+    filter_on: bool | None,  # noqa: FBT001
+) -> None:
+    """A printer tells which modes it has, and whether it has a filter to turn on."""
+    state = PrinterState.from_report(_report(fixture) | {"fun": fun})
+    features = printer_features(PrinterInfo(serial=SERIAL), state)
+
+    assert state.air_modes == modes
+    assert state.air_mode is (AirMode.COOLING if modes else None)
+    assert state.air_filter_on is filter_on
+    assert (PrinterFeature.AIR_MODE in features) is bool(modes)
+    assert (PrinterFeature.AIR_FILTER in features) is (filter_on is not None)
+
+
+def test_air_that_is_not_understood() -> None:
+    """A mode this library does not know is left out."""
+    air = {"modeCur": 9, "modeList": [{"modeId": 9}, {"modeId": None}, {"modeId": 1}]}
+    state = PrinterState.from_report(
+        {"fun": "400000000000", "device": {"airduct": air}}
+    )
+
+    assert state.air_mode is None
+    assert state.air_modes == (AirMode.HEATING,)
+    assert state.air_filter_on is None

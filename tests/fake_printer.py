@@ -219,6 +219,11 @@ class FakePrinter:
             return self._handle_gcode(command["param"])
         if command.get("command") == "print_speed":
             return {"spd_lvl": int(command["param"])}
+        if command.get("command") == "set_airduct":
+            air = {"modeCur": command["modeId"]}
+            if command["submode"] >= 0:
+                air["subMode"] = command["submode"]
+            return {"device": {"airduct": air}}
         states = {"pause": "PAUSE", "resume": "RUNNING", "stop": "FAILED"}
         if (state := states.get(command.get("command"))) is not None:
             return {"gcode_state": state}

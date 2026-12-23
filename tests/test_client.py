@@ -12,6 +12,7 @@ import aiomqtt
 import pytest
 
 from aiobambulab import (
+    AirMode,
     Ams,
     AmsFeature,
     AmsModel,
@@ -980,6 +981,87 @@ async def test_set_fan_speed(  # noqa: PLR0917
     await wait_for(lambda: getattr(client.state, attribute) == reported)
 
     assert printer.requests[2]["print"]["param"] == gcode
+
+
+def _add_air_modes(printer: FakePrinter, fun: str) -> None:
+    """Let the printer cool or heat its chamber."""
+    assert printer.status is not None
+    printer.status["print"] |= {
+        "fun": fun,
+        "device": {
+            "airduct": {
+                "modeCur": 0,
+                "subMode": 0,
+                "modeList": [{"modeId": 0}, {"modeId": 1}],
+            }
+        },
+    }
+
+
+async def test_set_air_mode(printer: FakePrinter, client: BambuLabClient) -> None:
+    """The client asks the printer to heat its chamber."""
+    _add_air_modes(printer, "0")
+    await client.connect()
+
+    await client.set_air_mode(AirMode.HEATING)
+    await wait_for(lambda: client.state.air_mode is AirMode.HEATING)
+
+    assert client.state.air_modes == (AirMode.COOLING, AirMode.HEATING)
+    assert printer.requests[2] == {
+        "print": {
+            "sequence_id": "3",
+            "command": "set_airduct",
+            "modeId": 1,
+            "submode": -1,
+        }
+    }
+
+
+async def test_set_air_mode_the_printer_does_not_have(
+    printer: FakePrinter, client: BambuLabClient
+) -> None:
+    """The client does not ask for a mode that is not there."""
+    _add_air_modes(printer, "0")
+    await client.connect()
+
+    with pytest.raises(ValueError, match="The printer has no exhaust mode"):
+        await client.set_air_mode(AirMode.EXHAUST)
+
+    assert len(printer.requests) == 2
+
+
+async def test_set_air_filter(printer: FakePrinter, client: BambuLabClient) -> None:
+    """The client turns the filter on and off, which is only there while cooling."""
+    _add_air_modes(printer, "400000000000")
+    await client.connect()
+
+    await client.set_air_filter(enabled=True)
+    await wait_for(lambda: client.state.air_filter_on is True)
+    await client.set_air_filter(enabled=False)
+    await wait_for(lambda: client.state.air_filter_on is False)
+    await client.set_air_mode(AirMode.HEATING)
+    await wait_for(lambda: client.state.air_mode is AirMode.HEATING)
+
+    with pytest.raises(ValueError, match="no filter to set in this mode"):
+        await client.set_air_filter(enabled=True)
+
+    sent = [request["print"] for request in printer.requests[2:]]
+    assert [(air["modeId"], air["submode"]) for air in sent] == [
+        (0, 1),
+        (0, 0),
+        (1, -1),
+    ]
+
+
+async def test_set_air_filter_the_printer_does_not_have(
+    printer: FakePrinter, client: BambuLabClient
+) -> None:
+    """The client does not ask for a filter that is not there."""
+    _add_air_modes(printer, "0")
+    await client.connect()
+
+    with pytest.raises(ValueError, match="no filter to set in this mode"):
+        await client.set_air_filter(enabled=True)
 
 
 @pytest.mark.parametrize("percentage", [-1, 101])
