@@ -50,6 +50,8 @@ class PrinterFeature(IntFlag):
     DOOR_SENSOR = auto()
     TOP_COVER_SENSOR = auto()
     TOOL_CHANGER = auto()
+    AIR_MODE = auto()
+    AIR_FILTER = auto()
 
 
 class PrintState(StrEnum):
@@ -80,6 +82,17 @@ class Fan(StrEnum):
     PART_COOLING = "part_cooling"
     AUXILIARY = "auxiliary"
     CHAMBER = "chamber"
+
+
+class AirMode(StrEnum):
+    """What a printer does with the air in its chamber.
+
+    Cooling is for a filament like PLA, heating for one like ABS.
+    """
+
+    COOLING = "cooling"
+    HEATING = "heating"
+    EXHAUST = "exhaust"
 
 
 class ErrorSeverity(StrEnum):
@@ -287,6 +300,12 @@ SPEED_PROFILES: Final = {
     4: SpeedProfile.LUDICROUS,
 }
 
+AIR_MODES: Final = {
+    0: AirMode.COOLING,
+    1: AirMode.HEATING,
+    2: AirMode.EXHAUST,
+}
+
 _CHAMBER_LIGHT: Final = "chamber_light"
 
 _ERROR_SEVERITIES: Final = {
@@ -387,6 +406,7 @@ _BUILT_IN_AMS: Final = {AmsModel.AMS_3H: 32, AmsModel.AMS_3P: 36}
 
 # How a printer tells that it only accepts commands that are signed.
 _FUN_SIGNATURE_REQUIRED: Final = 0x20000000
+_FUN_AIR_FILTER: Final = 1 << 46
 _HOME_FLAG_UPGRADE_KIT: Final = 0x04000000
 _FLAG3_AUTHORIZATION_CONTROL: Final = 0x10
 
@@ -807,6 +827,29 @@ def _fan_speed(value: Any) -> int | None:
     if level is None or not 0 <= level <= _MAX_FAN_LEVEL:
         return None
     return -(-level * 10 // _MAX_FAN_LEVEL) * 10  # pylint: disable=invalid-unary-operand-type
+
+
+def _air_mode(report: dict[str, Any]) -> AirMode | None:
+    """Return what the printer does with the air in its chamber."""
+    mode = _as_int(_device(report, "airduct").get("modeCur"))
+    return None if mode is None else AIR_MODES.get(mode)
+
+
+def _air_modes(report: dict[str, Any]) -> tuple[AirMode, ...]:
+    """Return the modes the printer can be set to."""
+    return tuple(
+        AIR_MODES[mode_id]
+        for mode in _entries(_device(report, "airduct").get("modeList"))
+        if (mode_id := _as_int(mode.get("modeId"))) in AIR_MODES
+    )
+
+
+def _air_filter_on(report: dict[str, Any]) -> bool | None:
+    """Return whether the printer filters its air, if that can be turned on."""
+    if not (_fun(report) or 0) & _FUN_AIR_FILTER:
+        return None
+    sub_mode = _as_int(_device(report, "airduct").get("subMode"))
+    return None if sub_mode is None else sub_mode == 1
 
 
 def _print_error(report: dict[str, Any]) -> str | None:
@@ -1515,14 +1558,21 @@ def _chamber_light_on(report: dict[str, Any]) -> bool | None:
     return None
 
 
+def _fun(report: dict[str, Any]) -> int | None:
+    """Return the bits that tell what the printer supports, 0 if they are unreadable."""
+    fun = report.get("fun")
+    if not isinstance(fun, str) or not fun:
+        return None
+    try:
+        return int(fun, 16)
+    except ValueError:
+        return 0
+
+
 def _accepts_commands(report: dict[str, Any]) -> bool:
     """Return whether the printer accepts commands that control it."""
-    fun = report.get("fun")
-    if isinstance(fun, str) and fun:
-        try:
-            return not int(fun, 16) & _FUN_SIGNATURE_REQUIRED
-        except ValueError:
-            return True
+    if (fun := _fun(report)) is not None:
+        return not fun & _FUN_SIGNATURE_REQUIRED
     # Some firmware reports this elsewhere.
     flag3 = _as_int(report.get("flag3"))
     return flag3 is None or not flag3 & _FLAG3_AUTHORIZATION_CONTROL
@@ -1599,6 +1649,10 @@ class PrinterState:
     The speed of a fan is a percentage. `print_error` is the code of what went
     wrong with the print job, and `errors` are the problems the printer has.
 
+    `air_mode` is one of `air_modes`, which has nothing for a printer that has
+    no modes. `air_filter_on` is None for a printer that cannot turn a filter
+    on and off, and only counts while the printer cools.
+
     A printer has one or two extruders, each with its temperature and its
     nozzle. The nozzle rack has no slots on a printer without one.
 
@@ -1633,6 +1687,9 @@ class PrinterState:
     aux_fan_speed: int | None = None
     chamber_fan_speed: int | None = None
     heatbreak_fan_speed: int | None = None
+    air_mode: AirMode | None = None
+    air_modes: tuple[AirMode, ...] = ()
+    air_filter_on: bool | None = None
     print_error: str | None = None
     errors: tuple[PrinterError, ...] = ()
     extruders: dict[ExtruderPosition, Extruder] = field(default_factory=dict)
@@ -1723,6 +1780,9 @@ class PrinterState:
             aux_fan_speed=_fan_speed(report.get("big_fan1_speed")),
             chamber_fan_speed=_fan_speed(report.get("big_fan2_speed")),
             heatbreak_fan_speed=_fan_speed(report.get("heatbreak_fan_speed")),
+            air_mode=_air_mode(report),
+            air_modes=_air_modes(report),
+            air_filter_on=_air_filter_on(report),
             print_error=_print_error(report),
             errors=_errors(report),
             extruders=extruders,
@@ -1771,11 +1831,15 @@ def _model_features(
 def printer_features(info: PrinterInfo, state: PrinterState) -> PrinterFeature:
     """Return what a printer has.
 
-    It comes from its model, its firmware and the kit it reports.
+    It comes from its model, its firmware and what it reports itself.
     """
     features = _model_features(info.model, info.firmware_version)
     if state.upgrade_kit_installed:
         features |= _FANS
+    if state.air_modes:
+        features |= PrinterFeature.AIR_MODE
+    if state.air_filter_on is not None:
+        features |= PrinterFeature.AIR_FILTER
     return features
 
 

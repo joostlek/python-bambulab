@@ -34,7 +34,9 @@ from .exceptions import (
     BambuLabSerialMismatchError,
 )
 from .models import (
+    AIR_MODES,
     SPEED_PROFILES,
+    AirMode,
     AmsFeature,
     Fan,
     PrinterFeature,
@@ -57,6 +59,7 @@ _LOGGER = logging.getLogger(__name__)
 _AUTHENTICATION_CODES = frozenset({4, 5, 134, 135})
 
 _SPEED_LEVELS = {profile: level for level, profile in SPEED_PROFILES.items()}
+_AIR_MODE_IDS = {mode: mode_id for mode_id, mode in AIR_MODES.items()}
 
 # The number of each fan in the G-code that sets its speed.
 _FAN_NUMBERS = {Fan.PART_COOLING: 1, Fan.AUXILIARY: 2, Fan.CHAMBER: 3}
@@ -400,6 +403,34 @@ class BambuLabClient:  # pylint: disable=too-many-public-methods
             raise ValueError(msg)
         speed = round(255 * percentage / 100)
         await self.send_gcode(f"M106 P{_FAN_NUMBERS[fan]} S{speed}")
+
+    async def set_air_mode(self, mode: AirMode) -> None:
+        """Set what the printer does with its air, to one of `state.air_modes`."""
+        if self._available and mode not in self._state.air_modes:
+            msg = f"The printer has no {mode} mode"
+            raise ValueError(msg)
+        await self._set_air(mode, -1)
+
+    async def set_air_filter(self, *, enabled: bool) -> None:
+        """Set whether the printer filters its air. It only can while it cools."""
+        if self._available and (
+            self._state.air_filter_on is None
+            or self._state.air_mode is not AirMode.COOLING
+        ):
+            msg = "The printer has no filter to set in this mode"
+            raise ValueError(msg)
+        await self._set_air(AirMode.COOLING, int(enabled))
+
+    async def _set_air(self, mode: AirMode, sub_mode: int) -> None:
+        """Set the mode of the air. A sub mode of -1 does not set the filter."""
+        await self._command(
+            "print",
+            {
+                "command": "set_airduct",
+                "modeId": _AIR_MODE_IDS[mode],
+                "submode": sub_mode,
+            },
+        )
 
     async def set_timelapse(self, *, enabled: bool) -> None:
         """Set whether the printer makes a timelapse of its print jobs."""

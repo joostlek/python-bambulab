@@ -10,6 +10,7 @@ from .exceptions import (
     BambuLabSerialMismatchError,
 )
 from .models import (
+    AirMode,
     Ams,
     AmsFeature,
     AmsInfo,
@@ -42,6 +43,7 @@ from .stages import PrintStage
 from .tls import create_ssl_context
 
 __all__ = [
+    "AirMode",
     "Ams",
     "AmsFeature",
     "AmsInfo",
